@@ -9,6 +9,7 @@ import { noopLogger } from './log-service.js';
 import { ModelUsageStore } from './model-usage-store.js';
 import { PiAgentService } from './pi-agent-service.js';
 import { PiAgentSessionAdapter } from './pi-agent-session-adapter.js';
+import { testConfig } from '../test-support/config.js';
 
 describe('Agent lifecycle regressions', () => {
   let root: string;
@@ -31,22 +32,13 @@ describe('Agent lifecycle regressions', () => {
     await Promise.all(['a', 'b'].map((name) => mkdir(path.join(root, name))));
     events.length = 0;
     service = new PiAgentService(
-      {
-        nodeEnv: 'test',
-        host: '127.0.0.1',
-        port: 3000,
-        appPassword: 'password',
-        workspaceRoot: root,
-        modelUsagePath: path.join(root, 'usage.json'),
-        logsDirPath: path.join(root, 'logs'),
+      testConfig(root, {
         logLevel: 'error',
-        sessionCookieName: 'session',
-        sessionCookieSecure: false,
         piAgentDir: path.join(root, 'agent'),
         piSessionDir: path.join(root, 'sessions'),
         piProvider: 'nonexistent',
         piModel: 'from-user-env',
-      },
+      }),
       (event) => events.push(event),
       new ModelUsageStore(path.join(root, 'usage.json')),
       noopLogger,

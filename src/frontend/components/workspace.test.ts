@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, expect, it, vi } from 'vitest';
-import { emptyAgentSnapshot } from '../lib/live-connection.svelte.js';
+import { emptyAgentSnapshot } from '../../shared/agent-state.js';
 import Workspace from './Workspace.svelte';
 class Socket {
   static latest: Socket;

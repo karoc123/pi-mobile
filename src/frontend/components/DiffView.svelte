@@ -5,29 +5,25 @@
 
   import type {
     DiffFile,
-    GitBranchesResponse,
     GitBranchInfo,
-    GitCommitResult,
-    GitDiffResponse,
     GitHunkAction,
-    GitHunkActionRequest,
     GitRemoteSyncStatus,
-    GitSyncResult,
   } from '../../shared/contracts.js';
-  import { api, apiFetch, run, toErrorMessage, type RunOptions } from '../lib/api.js';
+  import { api, run, toErrorMessage, type RunOptions } from '../lib/api.js';
   import { renderDiff } from '../lib/diff.js';
   import { toast } from '../lib/toast.svelte.js';
+  import type { WorkspaceChange } from '../lib/workspace-change.js';
   import Sheet from './Sheet.svelte';
 
   interface Props {
     active?: boolean;
-    workspaceChange?: { version: number };
+    workspaceChange?: WorkspaceChange;
     onworkspacechange?: (path?: string) => void;
   }
 
   const {
     active = false,
-    workspaceChange = { version: 0 },
+    workspaceChange = { path: '', version: 0 },
     onworkspacechange = () => {},
   }: Props = $props();
 
@@ -64,7 +60,7 @@
     const id = ++requestId;
     loading = true;
     try {
-      const response = await apiFetch<GitDiffResponse>('/api/git/diff');
+      const response = await api.call('GET /api/git/diff');
       if (id !== requestId) return;
       files = response.files;
       syncStatus = response.sync;
@@ -87,110 +83,103 @@
     };
   });
 
-  function runAction<T>(key: string, action: () => Promise<T>, okText?: RunOptions<T>['okText']) {
-    return run(action, { okText, busy: (isBusy) => (busy = isBusy ? key : null) });
+  const busyAs = (key: string) => (isBusy: boolean) => (busy = isBusy ? key : null);
+
+  /**
+   * Every git action runs the same way: close the menus, call the server, reload the
+   * diff, and tell the other views when files on disk may have changed.
+   */
+  function gitAction<T>(
+    key: string,
+    request: () => Promise<T>,
+    okText: RunOptions<T>['okText'],
+    changesFiles = false,
+  ) {
+    actionsOpen = false;
+    return run(
+      async () => {
+        const result = await request();
+        closeBranchSheet();
+        await loadDiff();
+        if (changesFiles) onworkspacechange();
+        return result;
+      },
+      { okText, busy: busyAs(key) },
+    );
   }
 
-  async function applyHunkAction(diff: string, hunkId: string, action: GitHunkAction) {
-    const successMsg =
-      action === 'stage'
-        ? 'Hunk staged.'
-        : action === 'unstage'
-          ? 'Hunk unstaged.'
-          : 'Hunk reverted.';
+  const HUNK_DONE: Record<GitHunkAction, string> = {
+    stage: 'Hunk staged.',
+    unstage: 'Hunk unstaged.',
+    revert: 'Hunk reverted.',
+  };
 
-    await runAction(
+  const applyHunkAction = (diff: string, hunkId: string, action: GitHunkAction) =>
+    gitAction(
       `hunk:${action}:${hunkId}`,
-      async () => {
-        await api.post('/api/git/hunk', { diff, action } satisfies GitHunkActionRequest);
-        await loadDiff();
-        if (action === 'revert') {
-          onworkspacechange();
-        }
-      },
-      successMsg,
+      () => api.call('POST /api/git/hunk', { diff, action }),
+      HUNK_DONE[action],
+      action === 'revert',
     );
-  }
-
-  async function triggerStageAll() {
-    actionsOpen = false;
-    await runAction(
-      'stage-all',
-      async () => {
-        await api.post('/api/git/stage-all');
-        await loadDiff();
-      },
-      'All changes staged.',
-    );
-  }
-
-  async function triggerUnstageAll() {
-    actionsOpen = false;
-    await runAction(
-      'unstage-all',
-      async () => {
-        await api.post('/api/git/unstage-all');
-        await loadDiff();
-      },
-      'All changes unstaged.',
-    );
-  }
-
-  async function triggerPull() {
-    actionsOpen = false;
-    await runAction(
+  const triggerStageAll = () =>
+    gitAction('stage-all', () => api.call('POST /api/git/stage-all'), 'All changes staged.');
+  const triggerUnstageAll = () =>
+    gitAction('unstage-all', () => api.call('POST /api/git/unstage-all'), 'All changes unstaged.');
+  const triggerPull = () =>
+    gitAction(
       'pull',
-      async () => {
-        const response = await api.post<GitSyncResult>('/api/git/pull');
-        await loadDiff();
-        return response;
-      },
+      () => api.call('POST /api/git/pull'),
       (res) => res.summary || 'Pull completed.',
     );
-  }
-
-  async function triggerPush() {
-    actionsOpen = false;
-    await runAction(
+  const triggerPush = () =>
+    gitAction(
       'push',
-      async () => {
-        const response = await api.post<GitSyncResult>('/api/git/push');
-        await loadDiff();
-        return response;
-      },
+      () => api.call('POST /api/git/push'),
       (res) => res.summary || 'Push completed.',
     );
-  }
+  const triggerSwitchBranch = (name: string) =>
+    gitAction(
+      'switch-branch',
+      () => api.call('POST /api/git/branch/switch', { name }),
+      `Switched to ${name}.`,
+      true,
+    );
 
-  async function triggerCommit() {
+  function triggerCommit() {
     actionsOpen = false;
-    const input = window.prompt('Commit message', '');
-    if (input === null) {
-      return;
-    }
-    const trimmed = input.trim();
-    if (!trimmed) {
+    const message = window.prompt('Commit message', '')?.trim();
+    if (message === undefined) return;
+    if (!message) {
       toast.show('Commit message is required.', 'error');
       return;
     }
-
-    await runAction(
+    void gitAction(
       'commit',
-      async () => {
-        const res = await api.post<GitCommitResult>('/api/git/commit', { message: trimmed });
-        await loadDiff();
-        onworkspacechange();
-        return res;
-      },
+      () => api.call('POST /api/git/commit', { message }),
       (res) => `Committed ${res.commitSha.slice(0, 7)}.`,
+      true,
+    );
+  }
+
+  function triggerCreateBranch(event: SubmitEvent) {
+    event.preventDefault();
+    const name = branchToCreate.trim();
+    if (!name) return;
+    void gitAction(
+      'create-branch',
+      () => api.call('POST /api/git/branch/create', { name }),
+      `Created branch ${name}.`,
+      true,
     );
   }
 
   async function loadBranches() {
-    await runAction('branches', async () => {
-      const res = await apiFetch<GitBranchesResponse>('/api/git/branches');
-      branches = res.branches;
-    });
+    await run(
+      async () => {
+        branches = (await api.call('GET /api/git/branches')).branches;
+      },
+      { busy: busyAs('branches') },
+    );
   }
 
   function openBranchSwitch() {
@@ -208,38 +197,6 @@
   function closeBranchSheet() {
     branchSheetMode = null;
     branchToCreate = '';
-  }
-
-  async function triggerSwitchBranch(name: string) {
-    await runAction(
-      'switch-branch',
-      async () => {
-        await api.post('/api/git/branch/switch', { name });
-        closeBranchSheet();
-        await loadDiff();
-        onworkspacechange();
-      },
-      `Switched to ${name}.`,
-    );
-  }
-
-  async function triggerCreateBranch(event: SubmitEvent) {
-    event.preventDefault();
-    const trimmed = branchToCreate.trim();
-    if (!trimmed) {
-      return;
-    }
-
-    await runAction(
-      'create-branch',
-      async () => {
-        await api.post('/api/git/branch/create', { name: trimmed });
-        closeBranchSheet();
-        await loadDiff();
-        onworkspacechange();
-      },
-      `Created branch ${trimmed}.`,
-    );
   }
 
   function describeSyncHeadline(status: GitRemoteSyncStatus | null) {

@@ -1,6 +1,56 @@
 import { defineTool, type AgentToolResult } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
 
+// minLength alone accepts whitespace-only strings; the pattern requires one visible character.
+const NON_BLANK = '\\S';
+
+export const askUserParameters = Type.Object({
+  title: Type.String({
+    description: 'Title for the question group shown to the user',
+    minLength: 1,
+    pattern: NON_BLANK,
+  }),
+  questions: Type.Array(
+    Type.Object({
+      id: Type.String({
+        description: "Unique identifier for this question (e.g., 'framework')",
+        minLength: 1,
+        pattern: NON_BLANK,
+      }),
+      label: Type.String({
+        description: "The question text displayed to the user (e.g., 'Welches Framework?')",
+        minLength: 1,
+        pattern: NON_BLANK,
+      }),
+      options: Type.Array(Type.String({ minLength: 1 }), {
+        description: 'Answer options the user can choose from',
+        minItems: 1,
+      }),
+      allowFreeText: Type.Optional(
+        Type.Boolean({
+          description: 'Whether the user can type a custom answer instead of picking an option',
+          default: false,
+        }),
+      ),
+      multiple: Type.Optional(
+        Type.Boolean({
+          description: 'If true, the user can select multiple options',
+          default: false,
+        }),
+      ),
+      placeholder: Type.Optional(
+        Type.String({
+          description: 'Placeholder text for the free-text input field',
+        }),
+      ),
+    }),
+    {
+      description: 'One or more questions to ask',
+      minItems: 1,
+    },
+  ),
+});
+
 /**
  * ask_user tool definition.
  *
@@ -22,47 +72,7 @@ export const askUserTool = defineTool({
     'If applicable, set allowFreeText: true so the user can type a custom answer.',
     'After the user responds, do NOT call `ask_user` again with the same questions.',
   ],
-  parameters: Type.Object({
-    title: Type.String({
-      description: 'Title for the question group shown to the user',
-      minLength: 1,
-    }),
-    questions: Type.Array(
-      Type.Object({
-        id: Type.String({
-          description: "Unique identifier for this question (e.g., 'framework')",
-          minLength: 1,
-        }),
-        label: Type.String({
-          description: "The question text displayed to the user (e.g., 'Welches Framework?')",
-          minLength: 1,
-        }),
-        options: Type.Array(Type.String({ minLength: 1 }), {
-          description: 'Answer options the user can choose from',
-          minItems: 1,
-        }),
-        allowFreeText: Type.Boolean({
-          description: 'Whether the user can type a custom answer instead of picking an option',
-          default: false,
-        }),
-        multiple: Type.Optional(
-          Type.Boolean({
-            description: 'If true, the user can select multiple options',
-            default: false,
-          }),
-        ),
-        placeholder: Type.Optional(
-          Type.String({
-            description: 'Placeholder text for the free-text input field',
-          }),
-        ),
-      }),
-      {
-        description: 'One or more questions to ask',
-        minItems: 1,
-      },
-    ),
-  }),
+  parameters: askUserParameters,
   execute: async (
     toolCallId,
     params,

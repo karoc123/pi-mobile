@@ -1,42 +1,8 @@
-import type {
-  AgentSnapshot,
-  AgentUsage,
-  SelectedRepo,
-  SessionResponse,
-  WebsocketEnvelope,
-} from '../../shared/contracts.js';
-import { apiFetch } from './api.js';
+import type { AgentSnapshot, SelectedRepo, WebsocketEnvelope } from '../../shared/contracts.js';
+import { applyAgentEnvelope, emptyAgentSnapshot } from '../../shared/agent-state.js';
+import { api } from './api.js';
 
 export type SocketStatus = 'connecting' | 'connected' | 'reconnecting' | 'offline';
-
-const emptyUsage: AgentUsage = {
-  inputTokens: 0,
-  outputTokens: 0,
-  cacheReadTokens: 0,
-  cacheWriteTokens: 0,
-  totalTokens: 0,
-  totalCost: 0,
-  contextTokens: null,
-  contextWindow: null,
-  contextPercent: null,
-  modelId: null,
-  usingSubscription: false,
-  autoCompactEnabled: false,
-};
-
-export const emptyAgentSnapshot: AgentSnapshot = {
-  repo: null,
-  isStreaming: false,
-  runtimePhase: 'idle',
-  pendingMessageCount: 0,
-  isCompacting: false,
-  isRetrying: false,
-  isBashRunning: false,
-  messages: [],
-  lastError: null,
-  usage: emptyUsage,
-  interactivePrompt: null,
-};
 
 export interface LiveConnectionOptions {
   onWorkspaceChange?: (path: string) => void;
@@ -195,7 +161,7 @@ export class LiveConnection {
 
   private async checkSessionValid(): Promise<void> {
     try {
-      const session = await apiFetch<SessionResponse>('/api/auth/session');
+      const session = await api.call('GET /api/auth/session');
       if (!session.authenticated) {
         this.options.onUnauthorized?.();
       }
@@ -204,82 +170,22 @@ export class LiveConnection {
     }
   }
 
-  private handleMessage(event: WebsocketEnvelope): void {
-    if (event.type === 'snapshot') {
-      const serverPrompt = event.payload.interactivePrompt ?? null;
-      const interactivePrompt =
-        serverPrompt && serverPrompt.promptId === this.dismissedPromptId ? null : serverPrompt;
+  private handleMessage(envelope: WebsocketEnvelope): void {
+    const previousRepo = this.agentSnapshot.repo;
+    if (envelope.type === 'interactive_prompt') this.dismissedPromptId = null;
 
-      const previousRepo = this.agentSnapshot.repo;
-      this.agentSnapshot = {
-        ...event.payload,
-        interactivePrompt,
-      };
+    const next = applyAgentEnvelope(this.agentSnapshot, envelope);
+    const dismissed = next.interactivePrompt?.promptId === this.dismissedPromptId;
+    this.agentSnapshot = dismissed ? { ...next, interactivePrompt: null } : next;
+
+    const repo = this.agentSnapshot.repo;
+    if (repo && repo.absolutePath !== previousRepo?.absolutePath) {
+      this.options.onRepoSelected?.(repo);
+    }
+    if (envelope.type === 'snapshot') {
       this.status = 'connected';
-      if (
-        event.payload.repo &&
-        (!previousRepo || previousRepo.absolutePath !== event.payload.repo.absolutePath)
-      ) {
-        this.options.onRepoSelected?.(event.payload.repo);
-      }
-      return;
-    }
-
-    if (event.type === 'agent_status') {
-      this.agentSnapshot = {
-        ...this.agentSnapshot,
-        ...event.payload,
-        repo: event.payload.repo ?? this.agentSnapshot.repo,
-      };
-      return;
-    }
-
-    if (event.type === 'chat_message_added') {
-      this.agentSnapshot = {
-        ...this.agentSnapshot,
-        messages: [...this.agentSnapshot.messages, event.payload.message],
-      };
-      return;
-    }
-
-    if (event.type === 'chat_message_updated') {
-      this.agentSnapshot = {
-        ...this.agentSnapshot,
-        messages: this.agentSnapshot.messages.map((message) =>
-          message.id === event.payload.messageId
-            ? {
-                ...message,
-                text: event.payload.text,
-                status: event.payload.status,
-                ...(event.payload.tools ? { tools: event.payload.tools } : {}),
-              }
-            : message,
-        ),
-      };
-      return;
-    }
-
-    if (event.type === 'workspace_changed') {
-      this.options.onWorkspaceChange?.(event.payload.path);
-      return;
-    }
-
-    if (event.type === 'interactive_prompt') {
-      this.dismissedPromptId = null;
-      this.agentSnapshot = {
-        ...this.agentSnapshot,
-        interactivePrompt: event.payload,
-      };
-      return;
-    }
-
-    if (event.type === 'repo_selected') {
-      this.agentSnapshot = {
-        ...this.agentSnapshot,
-        repo: event.payload.repo,
-      };
-      this.options.onRepoSelected?.(event.payload.repo);
-      return;
+    } else if (envelope.type === 'workspace_changed') {
+      this.options.onWorkspaceChange?.(envelope.payload.path);
     }
   }
 }

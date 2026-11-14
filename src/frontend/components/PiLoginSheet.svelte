@@ -1,10 +1,6 @@
 <script lang="ts">
-  import type {
-    PiAuthProviderState,
-    PiAuthStatusResponse,
-    PiAuthLoginState,
-  } from '../../shared/contracts.js';
-  import { api, apiFetch, run, toErrorMessage } from '../lib/api.js';
+  import type { PiAuthProviderState, PiAuthLoginState } from '../../shared/contracts.js';
+  import { api, run, toErrorMessage } from '../lib/api.js';
   import Sheet from './Sheet.svelte';
 
   interface Props {
@@ -31,7 +27,7 @@
 
   async function restoreLogin() {
     try {
-      const response = await api.get<{ login: PiAuthLoginState | null }>('/api/pi/auth/oauth');
+      const response = await api.call('GET /api/pi/auth/oauth');
       login = response.login;
       if (login?.status === 'pending') provider = login.provider;
     } catch (error) {
@@ -60,7 +56,7 @@
       if (checkingConnection) return;
       checkingConnection = true;
       void api
-        .get<{ login: PiAuthLoginState | null }>('/api/pi/auth/oauth')
+        .call('GET /api/pi/auth/oauth')
         .then((response) => {
           if (disposed) return;
           if (!response.login || response.login.id !== streamId) {
@@ -84,7 +80,7 @@
     errorMessage = '';
     submitting = true;
     try {
-      login = await api.post<PiAuthLoginState>('/api/pi/auth/oauth', { provider, method });
+      login = await api.call('POST /api/pi/auth/oauth', { provider, method });
       answer = '';
     } catch (error) {
       errorMessage = toErrorMessage(error);
@@ -98,7 +94,7 @@
     submitting = true;
     errorMessage = '';
     try {
-      await api.post('/api/pi/auth/oauth/respond', {
+      await api.call('POST /api/pi/auth/oauth/respond', {
         id: login.id,
         promptId: login.prompt.id,
         answer,
@@ -115,7 +111,7 @@
     if (!login) return;
     submitting = true;
     try {
-      login = await api.post<PiAuthLoginState>('/api/pi/auth/oauth/cancel', { id: login.id });
+      login = await api.call('POST /api/pi/auth/oauth/cancel', { id: login.id });
     } catch (error) {
       errorMessage = toErrorMessage(error);
     } finally {
@@ -144,7 +140,7 @@
     errorMessage = '';
 
     try {
-      const response = await apiFetch<PiAuthStatusResponse>('/api/pi/auth/status');
+      const response = await api.call('GET /api/pi/auth/status');
       providers = response.providers;
       if (!provider && providers.length > 0) {
         provider = providers[0]?.provider ?? '';
@@ -180,7 +176,7 @@
     errorMessage = '';
     await run(
       async () => {
-        await api.post('/api/pi/auth/login-token', {
+        await api.call('POST /api/pi/auth/login-token', {
           provider: selectedProvider,
           token: nextToken,
         });
@@ -204,7 +200,7 @@
     errorMessage = '';
     await run(
       async () => {
-        await api.post('/api/pi/auth/logout', { provider: selectedProvider });
+        await api.call('POST /api/pi/auth/logout', { provider: selectedProvider });
         await loadStatus();
       },
       {

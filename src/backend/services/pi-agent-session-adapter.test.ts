@@ -3,27 +3,11 @@
 import { describe, expect, it } from 'vitest';
 
 import { PiAgentSessionAdapter } from './pi-agent-session-adapter.js';
+import { testConfig } from '../test-support/config.js';
 
 function createAdapter() {
   return new PiAgentSessionAdapter(
-    {
-      nodeEnv: 'test',
-      host: '127.0.0.1',
-      port: 3000,
-      appPassword: 'secret-pass',
-      workspaceRoot: '/tmp',
-      defaultRepo: undefined,
-      modelUsagePath: '/tmp/.pi-mobile/model-usage.json',
-      logsDirPath: '/tmp/.pi-mobile/logs',
-      logLevel: 'debug',
-      sessionCookieName: 'pi_mobile_session',
-      sessionCookieSecure: false,
-      piAgentDir: undefined,
-      piProvider: undefined,
-      piModel: undefined,
-      piSessionDir: undefined,
-      piThinkingLevel: undefined,
-    },
+    testConfig('/tmp'),
     {
       debug: () => undefined,
       info: () => undefined,

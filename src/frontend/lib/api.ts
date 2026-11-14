@@ -1,3 +1,4 @@
+import type { ApiInput, ApiResponse, ApiRoute } from '../../shared/api.js';
 import type { ApiErrorResponse } from '../../shared/contracts.js';
 import { toast } from './toast.svelte.js';
 
@@ -62,26 +63,24 @@ export async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<
   return response.json() as Promise<T>;
 }
 
+type CallArgs<R extends ApiRoute> = ApiInput<R> extends undefined ? [] : [input: ApiInput<R>];
+
 export const api = {
-  get<T>(url: string, init?: RequestInit): Promise<T> {
-    return apiFetch<T>(url, { ...init, method: 'GET' });
-  },
-  post<T>(url: string, body?: unknown, init?: RequestInit): Promise<T> {
-    return apiFetch<T>(url, {
-      ...init,
-      method: 'POST',
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
-  },
-  put<T>(url: string, body?: unknown, init?: RequestInit): Promise<T> {
-    return apiFetch<T>(url, {
-      ...init,
-      method: 'PUT',
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
-  },
-  del<T>(url: string, init?: RequestInit): Promise<T> {
-    return apiFetch<T>(url, { ...init, method: 'DELETE' });
+  /** Calls a route of the shared API table: input is the JSON body for POST, else the query. */
+  call<R extends ApiRoute>(route: R, ...[input]: CallArgs<R>): Promise<ApiResponse<R>> {
+    const [method, path] = route.split(' ') as [string, string];
+    if (method === 'POST') {
+      return apiFetch(path, {
+        method,
+        body: input === undefined ? undefined : JSON.stringify(input),
+      });
+    }
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(input ?? {})) {
+      if (value !== undefined && value !== '') query.set(key, String(value));
+    }
+    const search = query.toString();
+    return apiFetch(search ? `${path}?${search}` : path, { method });
   },
 };
 

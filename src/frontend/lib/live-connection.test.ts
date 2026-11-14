@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AgentSnapshot, WebsocketEnvelope } from '../../shared/contracts.js';
-import { emptyAgentSnapshot, LiveConnection } from './live-connection.svelte.js';
+import { emptyAgentSnapshot } from '../../shared/agent-state.js';
+import { LiveConnection } from './live-connection.svelte.js';
 
 class MockWebSocket {
   static instances: MockWebSocket[] = [];
@@ -193,61 +194,23 @@ describe('LiveConnection', () => {
     live.destroy();
   });
 
-  it('preserves snapshot messages and properties on repo_selected', () => {
+  it('reports a repo switch once when the status update precedes the snapshot', () => {
     const onRepoSelected = vi.fn();
     const live = new LiveConnection({ onRepoSelected });
     live.connect();
     const ws = MockWebSocket.instances[0]!;
     ws.onopen?.();
+    const send = (envelope: WebsocketEnvelope) =>
+      ws.onmessage?.({ data: JSON.stringify(envelope) });
+    const nextRepo = { name: 'new-repo', relativePath: 'new-repo', absolutePath: '/work/new-repo' };
 
-    const testSnapshot: AgentSnapshot = {
-      ...emptyAgentSnapshot,
-      runtimePhase: 'idle',
-      messages: [
-        {
-          id: 'msg-existing-1',
-          role: 'user',
-          text: 'Persist this text',
-          status: 'complete',
-          timestamp: new Date().toISOString(),
-        },
-      ],
-      usage: {
-        ...emptyAgentSnapshot.usage,
-        inputTokens: 100,
-        outputTokens: 50,
-        totalCost: 0.002,
-        modelId: 'test-model',
-      },
-    };
+    send({ type: 'snapshot', payload: emptyAgentSnapshot });
+    const { messages: _messages, ...status } = { ...emptyAgentSnapshot, repo: nextRepo };
+    send({ type: 'agent_status', payload: status });
+    send({ type: 'snapshot', payload: { ...emptyAgentSnapshot, repo: nextRepo } });
 
-    ws.onmessage?.({
-      data: JSON.stringify({
-        type: 'snapshot',
-        payload: testSnapshot,
-      } satisfies WebsocketEnvelope),
-    });
-
-    expect(live.agentSnapshot.messages).toHaveLength(1);
-
-    const nextRepo = {
-      name: 'new-repo',
-      relativePath: 'new-repo',
-      absolutePath: '/work/new-repo',
-    };
-
-    ws.onmessage?.({
-      data: JSON.stringify({
-        type: 'repo_selected',
-        payload: { repo: nextRepo },
-      } satisfies WebsocketEnvelope),
-    });
-
-    expect(live.agentSnapshot.messages).toHaveLength(1);
-    expect(live.agentSnapshot.messages[0]?.text).toBe('Persist this text');
-    expect(live.agentSnapshot.usage?.modelId).toBe('test-model');
     expect(live.agentSnapshot.repo).toEqual(nextRepo);
-    expect(onRepoSelected).toHaveBeenCalledWith(nextRepo);
+    expect(onRepoSelected).toHaveBeenCalledExactlyOnceWith(nextRepo);
 
     live.destroy();
   });

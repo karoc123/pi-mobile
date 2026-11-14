@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 
-import type { SelectedRepo, WebsocketEnvelope } from '../shared/contracts.js';
+import type { WebsocketEnvelope } from '../shared/contracts.js';
 
 import { createApp } from './app.js';
 import { loadConfig } from './config.js';
@@ -25,7 +25,14 @@ const logService = new LogService({
 const bootstrapLog = logService.child({ source: 'bootstrap' });
 const authService = new AuthService(config.appPassword);
 const resourceHealthService = new ResourceHealthService(config);
-const workspaceService = new WorkspaceService(config.workspaceRoot, config.defaultRepo);
+const workspaceService = new WorkspaceService(
+  config.workspaceRoot,
+  config.defaultRepo,
+  async (repo) => {
+    await watcherService.watch(repo.absolutePath);
+    await piAgentService.selectRepo(repo);
+  },
+);
 const gitService = new GitService();
 
 const websocketHub = new WebsocketHub(
@@ -61,25 +68,6 @@ const watcherService = new WatcherService(
   },
 );
 
-let repoActivation: Promise<void> = Promise.resolve();
-const activateRepo = (repo: SelectedRepo) => {
-  const activation = repoActivation.then(() => activateRepository(repo));
-  repoActivation = activation.catch(() => {});
-  return activation;
-};
-
-const activateRepository = async (repo: SelectedRepo) => {
-  if (piAgentService.getCurrentRepo()?.absolutePath === repo.absolutePath) {
-    return;
-  }
-  await watcherService.watch(repo.absolutePath);
-  await piAgentService.selectRepo(repo);
-  websocketHub.broadcast({
-    type: 'repo_selected',
-    payload: { repo },
-  });
-};
-
 const shutdownController = new AbortController();
 const app = createApp({
   shutdownSignal: shutdownController.signal,
@@ -87,7 +75,6 @@ const app = createApp({
   authService,
   logService,
   workspaceService,
-  activateRepo,
   fileService: new FileService(),
   gitService,
   resourceHealthService,
@@ -107,10 +94,7 @@ server.on('upgrade', (request, socket, head) => {
   websocketHub.handleUpgrade(request, socket, head);
 });
 
-const defaultRepo = await workspaceService.initializeDefaultRepo();
-if (defaultRepo) {
-  await activateRepo(defaultRepo);
-}
+await workspaceService.initializeDefaultRepo();
 
 server.listen(config.port, config.host, () => {
   bootstrapLog.info('PiMobile server listening.', {

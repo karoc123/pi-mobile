@@ -7,6 +7,7 @@ import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { ResourceHealthService } from './resource-health-service.js';
+import { testConfig } from '../test-support/config.js';
 
 describe('ResourceHealthService', () => {
   let tempDir = '';
@@ -25,20 +26,7 @@ describe('ResourceHealthService', () => {
 
     await mkdir(piSessionDir, { recursive: true });
 
-    const service = new ResourceHealthService({
-      nodeEnv: 'test',
-      host: '127.0.0.1',
-      port: 3000,
-      appPassword: 'secret-pass',
-      workspaceRoot: tempDir,
-      modelUsagePath: path.join(tempDir, '.pi-mobile', 'model-usage.json'),
-      logsDirPath: path.join(tempDir, '.pi-mobile', 'logs'),
-      logLevel: 'debug',
-      sessionCookieName: 'pi_mobile_session',
-      sessionCookieSecure: false,
-      piAgentDir,
-      piSessionDir,
-    });
+    const service = new ResourceHealthService(testConfig(tempDir, { piAgentDir, piSessionDir }));
 
     const report = await service.check();
 

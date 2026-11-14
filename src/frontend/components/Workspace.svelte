@@ -1,16 +1,13 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
 
-  import type {
-    AgentCommandState,
-    AgentCommandResponse,
-    AgentSlashCommand,
-    SelectedRepo,
-  } from '../../shared/contracts.js';
+  import type { AgentSlashCommand, SelectedRepo } from '../../shared/contracts.js';
   import { api, run, toErrorMessage } from '../lib/api.js';
   import { editorState } from '../lib/editor-state.svelte.js';
   import { LiveConnection } from '../lib/live-connection.svelte.js';
+  import { PromptDraft } from '../lib/prompt-draft.svelte.js';
   import { toast } from '../lib/toast.svelte.js';
+  import type { WorkspaceChange } from '../lib/workspace-change.js';
   import AppMenu, { type ThemeName } from './AppMenu.svelte';
   import BottomNav, { type ViewName } from './BottomNav.svelte';
   import ChatView from './ChatView.svelte';
@@ -42,7 +39,7 @@
 
   let currentRepo = $state<SelectedRepo | null>(null);
   let view = $state<AppViewName>('chat');
-  let workspaceChange = $state({ path: '', version: 0 });
+  let workspaceChange = $state<WorkspaceChange>({ path: '', version: 0 });
 
   $effect(() => {
     if (initialRepo && !currentRepo) {
@@ -58,8 +55,7 @@
   let commandPaletteInitialCommand = $state<string | null>(null);
 
   let availableCommands = $state<AgentSlashCommand[]>([]);
-  let composerPrefill = $state('');
-  let composerPrefillToken = $state(0);
+  const draft = new PromptDraft();
 
   let bannerMessage = $state('');
   let bannerTone = $state<'info' | 'success' | 'error'>('info');
@@ -114,7 +110,7 @@
     if (!repoPath) return;
     let cancelled = false;
     void api
-      .get<AgentCommandState>('/api/agent/command-state')
+      .call('GET /api/agent/command-state')
       .then((state) => {
         if (!cancelled) availableCommands = state.availableCommands;
       })
@@ -126,19 +122,18 @@
     };
   });
 
-  function seedComposer(value: string) {
-    composerPrefill = value;
-    composerPrefillToken += 1;
-  }
+  $effect(() => {
+    draft.useScope(currentRepo ? currentRepo.relativePath || currentRepo.absolutePath : 'default');
+  });
 
   async function sendPrompt(prompt: string) {
     const trimmed = prompt.trim();
     if (trimmed.length === 0) return;
 
     try {
-      await api.post('/api/agent/prompt', { prompt: trimmed });
+      await api.call('POST /api/agent/prompt', { prompt: trimmed });
     } catch (error) {
-      seedComposer(trimmed);
+      draft.seed(trimmed);
       toast.show(toErrorMessage(error), 'error');
     }
   }
@@ -149,17 +144,16 @@
   }
 
   async function abortRun() {
-    await run(() => api.post('/api/agent/abort'));
+    await run(() => api.call('POST /api/agent/abort'));
   }
 
   async function startNewChatFromComposer() {
     if (!currentRepo) return;
     if (!window.confirm('Start new chat?')) return;
 
-    await run(
-      () => api.post<AgentCommandResponse>('/api/agent/command', { command: 'new-session' }),
-      { okText: 'Started a new session.' },
-    );
+    await run(() => api.call('POST /api/agent/command', { command: 'new-session' }), {
+      okText: 'Started a new session.',
+    });
   }
 
   function openCommandPalette(initialCommand: string | null = null) {
@@ -230,10 +224,8 @@
           canAbort={liveConnection.agentSnapshot.runtimePhase !== 'idle'}
           lastError={liveConnection.agentSnapshot.lastError}
           usage={liveConnection.agentSnapshot.usage}
-          prefillPrompt={composerPrefill}
-          prefillToken={composerPrefillToken}
+          {draft}
           {availableCommands}
-          draftStorageScope={currentRepo.relativePath || currentRepo.absolutePath}
           interactivePrompt={liveConnection.agentSnapshot.interactivePrompt}
           onsubmit={(prompt) => handleChatSubmit(prompt)}
           onabort={abortRun}
@@ -301,7 +293,7 @@
     initialCommand={commandPaletteInitialCommand}
     onclose={() => (commandPaletteOpen = false)}
     onprefill={(value) => {
-      seedComposer(value);
+      draft.seed(value);
       commandPaletteOpen = false;
     }}
     onstatechange={(state) => {

@@ -1,6 +1,6 @@
 <script lang="ts">
-  import type { BackendResourceCheck, BackendHealthResponse } from '../../shared/contracts.js';
-  import { apiFetch } from '../lib/api.js';
+  import type { BackendResourceCheck } from '../../shared/contracts.js';
+  import { api } from '../lib/api.js';
 
   const {
     open = true,
@@ -35,7 +35,7 @@
 
   async function checkBackendHealth() {
     try {
-      const health = await apiFetch<BackendHealthResponse>('/api/health');
+      const health = await api.call('GET /api/health');
       backendStatus = health.status;
       backendLastSeen = health.serverTime;
       backendUptimeSeconds = health.uptimeSeconds;

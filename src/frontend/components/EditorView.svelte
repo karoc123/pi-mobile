@@ -1,105 +1,43 @@
 <script lang="ts">
   import { untrack, type Component } from 'svelte';
 
-  import { api, apiFetch, run, type RunOptions } from '../lib/api.js';
+  import { api, run, type RunOptions } from '../lib/api.js';
   import { editorState } from '../lib/editor-state.svelte.js';
+  import {
+    FILE_ACTIONS,
+    performFileAction,
+    type FileActionMode,
+    type FileActionRequest,
+  } from '../lib/file-actions.js';
+  import { fileName, parentPath } from '../lib/paths.js';
   import { toast } from '../lib/toast.svelte.js';
+  import type { WorkspaceChange } from '../lib/workspace-change.js';
   import Sheet from './Sheet.svelte';
 
   interface Props {
     active?: boolean;
-    workspaceChange?: unknown;
+    workspaceChange?: WorkspaceChange;
     onworkspacechange?: (path?: string) => void;
   }
 
-  const { active = false, workspaceChange = null, onworkspacechange = () => {} }: Props = $props();
-
-  type ActionMode =
-    | 'menu'
-    | 'create-file'
-    | 'create-directory'
-    | 'duplicate-file'
-    | 'rename-file'
-    | 'move-file'
-    | 'delete-file'
-    | 'upload-file'
-    | 'download-file';
-
-  interface ActionConfig {
-    title: string;
-    submitLabel: string;
-    isDanger?: boolean;
-    endpoint?: string;
-    body?: (path: string) => Record<string, string>;
-    okText?: string;
-  }
-
-  const ACTION_CONFIGS: Record<Exclude<ActionMode, 'menu'>, ActionConfig> = {
-    'create-file': {
-      title: 'Create file',
-      submitLabel: 'Create file',
-      endpoint: 'create',
-      body: (path) => ({ path, content: newFileContent }),
-      okText: 'File created.',
-    },
-    'create-directory': {
-      title: 'Create folder',
-      submitLabel: 'Create folder',
-      endpoint: 'create-directory',
-      okText: 'Folder created.',
-    },
-    'upload-file': {
-      title: 'Upload file',
-      submitLabel: 'Select file...',
-    },
-    'download-file': {
-      title: 'Download file',
-      submitLabel: 'Download file',
-    },
-    'duplicate-file': {
-      title: 'Duplicate file',
-      submitLabel: 'Duplicate file',
-      endpoint: 'duplicate',
-      body: (path) => ({ sourcePath: editorState.selectedFilePath, targetPath: path }),
-      okText: 'File duplicated.',
-    },
-    'rename-file': {
-      title: 'Rename file',
-      submitLabel: 'Rename file',
-      endpoint: 'rename',
-      body: (path) => ({ fromPath: editorState.selectedFilePath, toPath: path }),
-      okText: 'File renamed.',
-    },
-    'move-file': {
-      title: 'Move file',
-      submitLabel: 'Move file',
-      endpoint: 'move',
-      body: (path) => ({ fromPath: editorState.selectedFilePath, toPath: path }),
-      okText: 'File moved.',
-    },
-    'delete-file': {
-      title: 'Delete file',
-      submitLabel: 'Delete file',
-      isDanger: true,
-      endpoint: 'delete',
-      okText: 'File deleted.',
-    },
-  };
+  const {
+    active = false,
+    workspaceChange = { path: '', version: 0 },
+    onworkspacechange = () => {},
+  }: Props = $props();
 
   const COLLAPSIBLE_MAX_WIDTH = 859;
+  const MODES = Object.keys(FILE_ACTIONS) as FileActionMode[];
 
   let actionsOpen = $state(false);
-  let actionMode = $state<ActionMode>('menu');
+  /** Selected action in the sheet; null shows the action menu. */
+  let actionMode = $state<FileActionMode | null>(null);
+  let actionInput = $state('');
+  let newFileContent = $state('');
   let browserCollapsed = $state(false);
   let canCollapseBrowser = $state(false);
   let lastAutoCollapsedFilePath = $state('');
-
-  let newFileName = $state('');
-  let newFileContent = $state('');
-  let newDirectoryName = $state('');
-  let targetPath = $state('');
   let fileInputElement = $state<HTMLInputElement | null>(null);
-  let uploadingFileName = $state('');
   let busy = $state<string | null>(null);
 
   let CodeEditorComponent = $state<Component<{
@@ -111,181 +49,66 @@
   let codeEditorPromise = $state<Promise<void> | null>(null);
   let codeEditorError = $state('');
 
-  const currentActionConfig = $derived(actionMode !== 'menu' ? ACTION_CONFIGS[actionMode] : null);
-
-  function parentPath(pathValue: string) {
-    if (pathValue === '.' || pathValue.length === 0) {
-      return '.';
-    }
-
-    const parts = pathValue.split('/').filter(Boolean);
-    parts.pop();
-    return parts.length === 0 ? '.' : parts.join('/');
-  }
-
-  function joinPath(basePath: string, childPath: string) {
-    const normalizedChild = childPath.replace(/^\/+/, '');
-
-    if (basePath === '.' || basePath.length === 0) {
-      return normalizedChild;
-    }
-
-    return `${basePath.replace(/\/+$/, '')}/${normalizedChild}`;
-  }
-
-  function fileName(relativePath: string) {
-    const parts = relativePath.split('/').filter(Boolean);
-    return parts.length > 0 ? parts[parts.length - 1] : relativePath;
-  }
-
-  function withCopySuffix(relativePath: string) {
-    const baseName = fileName(relativePath);
-    const dotIndex = baseName.lastIndexOf('.');
-    const parent = parentPath(relativePath);
-
-    if (dotIndex <= 0) {
-      return joinPath(parent, `${baseName}-copy`);
-    }
-
-    const stem = baseName.slice(0, dotIndex);
-    const ext = baseName.slice(dotIndex);
-    return joinPath(parent, `${stem}-copy${ext}`);
-  }
+  const action = $derived(actionMode ? FILE_ACTIONS[actionMode] : null);
+  const actionContext = $derived({
+    currentPath: editorState.currentPath,
+    selectedPath: editorState.selectedFilePath,
+  });
+  const actionTarget = $derived(action?.target(actionInput, actionContext) ?? null);
+  const folderLabel = $derived(
+    editorState.currentPath === '.' ? 'the repo root' : editorState.currentPath,
+  );
 
   function openActions() {
     actionsOpen = !actionsOpen;
-
-    if (actionsOpen) {
-      actionMode = 'menu';
-      ensureActionDefaults('create-file');
-    }
+    actionMode = null;
   }
 
   function closeActions() {
     actionsOpen = false;
-    actionMode = 'menu';
+    actionMode = null;
   }
 
-  function ensureActionDefaults(mode: ActionMode) {
-    if (mode === 'create-file' && !newFileName) {
-      newFileName = 'new-file.txt';
-      newFileContent = '';
-    }
-
-    if (mode === 'create-directory' && !newDirectoryName) {
-      newDirectoryName = 'new-folder';
-    }
-
-    if (
-      editorState.selectedFilePath &&
-      (mode === 'duplicate-file' || mode === 'rename-file' || mode === 'move-file')
-    ) {
-      if (mode === 'duplicate-file') {
-        targetPath = withCopySuffix(editorState.selectedFilePath);
-      } else {
-        targetPath = editorState.selectedFilePath;
-      }
-    }
-
-    if (mode === 'upload-file') {
-      uploadingFileName = editorState.selectedFilePath
-        ? fileName(editorState.selectedFilePath)
-        : 'uploaded-file';
-    }
-  }
-
-  function selectAction(mode: ActionMode) {
+  function selectAction(mode: FileActionMode) {
     actionMode = mode;
-    ensureActionDefaults(mode);
+    actionInput = FILE_ACTIONS[mode].input?.initial(actionContext) ?? '';
+    newFileContent = '';
   }
 
-  function canSubmitAction() {
-    if (actionMode === 'create-file') {
-      const fileNameValue = newFileName.trim();
-      const nextPath = joinPath(editorState.currentPath, fileNameValue).trim();
-      return fileNameValue.length > 0 && nextPath.length > 0 && nextPath !== '.';
-    }
-
-    if (actionMode === 'create-directory') {
-      const directoryName = newDirectoryName.trim();
-      const nextPath = joinPath(editorState.currentPath, directoryName).trim();
-      return directoryName.length > 0 && nextPath.length > 0 && nextPath !== '.';
-    }
-
-    if (
-      actionMode === 'duplicate-file' ||
-      actionMode === 'rename-file' ||
-      actionMode === 'move-file'
-    ) {
-      return (
-        editorState.selectedFilePath.length > 0 &&
-        targetPath.trim().length > 0 &&
-        targetPath.trim() !== '.'
-      );
-    }
-
-    if (actionMode === 'delete-file') {
-      return editorState.selectedFilePath.length > 0;
-    }
-
-    if (actionMode === 'upload-file') {
-      return uploadingFileName.trim().length > 0 && uploadingFileName.trim() !== '.';
-    }
-
-    if (actionMode === 'download-file') {
-      return editorState.selectedFilePath.length > 0;
-    }
-
-    return false;
+  function runAction<T>(key: string, task: () => Promise<T>, okText?: RunOptions<T>['okText']) {
+    return run(task, { okText, busy: (isBusy) => (busy = isBusy ? key : null) });
   }
 
-  function runAction<T>(key: string, action: () => Promise<T>, okText?: RunOptions<T>['okText']) {
-    return run(action, { okText, busy: (isBusy) => (busy = isBusy ? key : null) });
+  async function perform(mode: FileActionMode, request: FileActionRequest) {
+    await runAction(
+      'action',
+      async () => {
+        await performFileAction(mode, request);
+        onworkspacechange(request.target);
+      },
+      FILE_ACTIONS[mode].okText,
+    );
+    closeActions();
   }
 
   async function submitAction(event?: Event) {
     event?.preventDefault();
-    if (busy !== null || !canSubmitAction()) return;
-
     const mode = actionMode;
+    const target = actionTarget;
+    if (busy !== null || !mode || target === null) return;
+
     if (mode === 'upload-file') {
       fileInputElement?.click();
-      return;
-    }
-    if (mode === 'download-file') {
-      downloadFile(editorState.selectedFilePath);
+    } else if (mode === 'download-file') {
+      downloadFile(target);
       closeActions();
-      return;
+    } else if (mode !== 'delete-file' || window.confirm(`Delete ${target}?`)) {
+      await perform(mode, {
+        target,
+        source: editorState.selectedFilePath,
+        content: newFileContent,
+      });
     }
-    const config = currentActionConfig;
-    if (!config?.endpoint) return;
-
-    const creatingDirectory = mode === 'create-directory';
-    const deleting = mode === 'delete-file';
-    const path =
-      mode === 'create-file'
-        ? joinPath(editorState.currentPath, newFileName.trim())
-        : creatingDirectory
-          ? joinPath(editorState.currentPath, newDirectoryName.trim())
-          : deleting
-            ? editorState.selectedFilePath
-            : targetPath.trim();
-    if (deleting && !window.confirm(`Delete ${path}?`)) return;
-
-    const body = config.body?.(path) ?? { path };
-    const browsePath = creatingDirectory ? editorState.currentPath : parentPath(path);
-    await runAction(
-      'action',
-      async () => {
-        await api.post(`/api/files/${config.endpoint}`, body);
-        if (deleting) editorState.closeDocument();
-        await editorState.browse(browsePath);
-        if (!creatingDirectory && !deleting) await editorState.openFile(path);
-        onworkspacechange(path);
-      },
-      config.okText,
-    );
-    closeActions();
   }
 
   function downloadFile(filePath: string) {
@@ -301,33 +124,11 @@
   async function handleFileSelected(event: Event) {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
-
-    if (!file) {
-      return;
+    const target = actionTarget;
+    if (file && target !== null) {
+      await perform('upload-file', { target, source: '', file });
     }
-
-    const targetUploadPath = joinPath(
-      editorState.currentPath,
-      uploadingFileName.trim() || file.name,
-    );
-
-    await runAction(
-      'upload',
-      async () => {
-        await apiFetch(`/api/files/raw?path=${encodeURIComponent(targetUploadPath)}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/octet-stream' },
-          body: file,
-        });
-        await editorState.browse(parentPath(targetUploadPath));
-        await editorState.openFile(targetUploadPath);
-        onworkspacechange(targetUploadPath);
-      },
-      'File uploaded.',
-    );
-
     input.value = '';
-    closeActions();
   }
 
   async function saveFile() {
@@ -340,7 +141,7 @@
     await runAction(
       'save',
       async () => {
-        await api.post('/api/files/write', {
+        await api.call('POST /api/files/write', {
           path: savedPath,
           content: savedContent,
         });
@@ -361,20 +162,13 @@
   });
 
   $effect(() => {
-    const change =
-      typeof workspaceChange === 'object' &&
-      workspaceChange !== null &&
-      'version' in workspaceChange
-        ? (workspaceChange as { path?: string; version?: number })
-        : null;
-    const version = change?.version ?? 0;
+    const { path: changePath, version } = workspaceChange;
     if (version === 0) return;
 
     const selectedPath = untrack(() => editorState.selectedFilePath);
     const isDirty = untrack(() => editorState.dirty);
     if (!selectedPath || isDirty) return;
 
-    const changePath = change?.path ?? '';
     if (!changePath || changePath === selectedPath) {
       void editorState.openFile(selectedPath);
     }
@@ -450,54 +244,24 @@
     open={actionsOpen}
     onclose={closeActions}
     eyebrow="Editor actions"
-    title={currentActionConfig?.title ?? 'Choose action'}
+    title={action?.title ?? 'Choose action'}
     ariaLabel="Editor actions"
   >
-    {#if actionMode === 'menu'}
+    {#if !action}
       <div class="editor-action-menu">
-        <button class="secondary-button" type="button" onclick={() => selectAction('create-file')}>
-          New file
-        </button>
-        <button
-          class="secondary-button"
-          type="button"
-          onclick={() => selectAction('create-directory')}
-        >
-          New folder
-        </button>
-        <button class="secondary-button" type="button" onclick={() => selectAction('upload-file')}>
-          Upload file
-        </button>
-
-        {#if editorState.selectedFilePath}
-          <button
-            class="secondary-button"
-            type="button"
-            onclick={() => selectAction('download-file')}
-          >
-            Download file
-          </button>
-          <button
-            class="secondary-button"
-            type="button"
-            onclick={() => selectAction('duplicate-file')}
-          >
-            Duplicate file
-          </button>
-          <button
-            class="secondary-button"
-            type="button"
-            onclick={() => selectAction('rename-file')}
-          >
-            Rename file
-          </button>
-          <button class="secondary-button" type="button" onclick={() => selectAction('move-file')}>
-            Move file
-          </button>
-          <button class="danger-button" type="button" onclick={() => selectAction('delete-file')}>
-            Delete file
-          </button>
-        {:else}
+        {#each MODES as mode (mode)}
+          {@const entry = FILE_ACTIONS[mode]}
+          {#if !entry.needsFile || editorState.selectedFilePath}
+            <button
+              class={entry.danger ? 'danger-button' : 'secondary-button'}
+              type="button"
+              onclick={() => selectAction(mode)}
+            >
+              {entry.menuLabel}
+            </button>
+          {/if}
+        {/each}
+        {#if !editorState.selectedFilePath}
           <p class="empty-state small">
             Open a file to unlock download, duplicate, rename, move and delete actions.
           </p>
@@ -505,75 +269,41 @@
       </div>
     {:else}
       <form class="editor-actions-form" onsubmit={submitAction}>
-        {#if actionMode === 'create-file'}
-          <label class="field-label" for="new-file-name">File path</label>
+        {#if action.needsFile && action.input}
+          <p class="empty-state small">
+            Current file: <strong>{editorState.selectedFilePath}</strong>
+          </p>
+        {/if}
+        {#if action.input}
+          <label class="field-label" for="file-action-path">{action.input.label}</label>
           <input
-            id="new-file-name"
+            id="file-action-path"
             class="text-input"
-            bind:value={newFileName}
-            placeholder="notes/new-file.md"
+            bind:value={actionInput}
+            placeholder={action.input.placeholder}
             autocomplete="off"
           />
+        {/if}
 
+        {#if actionMode === 'create-file'}
           <label class="field-label" for="new-file-content">Initial content</label>
           <textarea
             id="new-file-content"
             class="text-input editor-actions-textarea"
             bind:value={newFileContent}
             placeholder="Optional starter content"></textarea>
-
-          <p class="empty-state small">
-            Creates the file inside {editorState.currentPath === '.'
-              ? 'the repo root'
-              : editorState.currentPath}.
-          </p>
+          <p class="empty-state small">Creates the file inside {folderLabel}.</p>
         {:else if actionMode === 'create-directory'}
-          <label class="field-label" for="new-folder-name">Folder path</label>
-          <input
-            id="new-folder-name"
-            class="text-input"
-            bind:value={newDirectoryName}
-            placeholder="notes/new-folder"
-            autocomplete="off"
-          />
-
-          <p class="empty-state small">
-            Creates the folder inside {editorState.currentPath === '.'
-              ? 'the repo root'
-              : editorState.currentPath}.
-          </p>
-        {:else if actionMode === 'duplicate-file' || actionMode === 'rename-file' || actionMode === 'move-file'}
-          <p class="empty-state small">
-            Current file: <strong>{editorState.selectedFilePath}</strong>
-          </p>
-
-          <label class="field-label" for="target-path">Target path</label>
-          <input
-            id="target-path"
-            class="text-input"
-            bind:value={targetPath}
-            placeholder="src/new-name.ts"
-            autocomplete="off"
-          />
+          <p class="empty-state small">Creates the folder inside {folderLabel}.</p>
         {:else if actionMode === 'upload-file'}
-          <label class="field-label" for="upload-file-name">Upload as</label>
-          <input
-            id="upload-file-name"
-            class="text-input"
-            bind:value={uploadingFileName}
-            placeholder="target/file.ext"
-            autocomplete="off"
-          />
           <p class="empty-state small">
-            Select a file from your device to upload into {editorState.currentPath === '.'
-              ? 'the repo root'
-              : editorState.currentPath}.
+            Select a file from your device to upload into {folderLabel}.
           </p>
         {:else if actionMode === 'download-file'}
           <p class="empty-state small">
             Download <strong>{editorState.selectedFilePath}</strong> to your device.
           </p>
-        {:else}
+        {:else if actionMode === 'delete-file'}
           <p class="empty-state small">
             The file <strong>{editorState.selectedFilePath}</strong> will be permanently deleted from
             the repository working tree.
@@ -581,15 +311,15 @@
         {/if}
 
         <div class="editor-actions-footer">
-          <button class="ghost-button" type="button" onclick={() => (actionMode = 'menu')}>
+          <button class="ghost-button" type="button" onclick={() => (actionMode = null)}>
             Back
           </button>
           <button
-            class={currentActionConfig?.isDanger ? 'danger-button' : 'primary-button'}
+            class={action.danger ? 'danger-button' : 'primary-button'}
             type="submit"
-            disabled={!canSubmitAction() || busy !== null}
+            disabled={actionTarget === null || busy !== null}
           >
-            {busy ? 'Working...' : currentActionConfig?.submitLabel}
+            {busy ? 'Working...' : action.submitLabel}
           </button>
         </div>
       </form>

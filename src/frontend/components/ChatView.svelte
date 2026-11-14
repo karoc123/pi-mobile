@@ -17,6 +17,7 @@
     type SlashCommandSuggestion,
   } from '../lib/command-suggestions.js';
   import { renderMarkdown } from '../lib/markdown.js';
+  import { PromptDraft } from '../lib/prompt-draft.svelte.js';
   import InteractiveCard from './InteractiveCard.svelte';
   import ToolCalls from './ToolCalls.svelte';
 
@@ -27,11 +28,10 @@
     canAbort?: boolean;
     lastError?: string | null;
     usage?: AgentUsage;
-    prefillPrompt?: string;
-    prefillToken?: number;
+    /** Unsent composer text; owned by the caller so other surfaces can seed it. */
+    draft?: PromptDraft;
     availableCommands?: AgentSlashCommand[];
     interactivePrompt?: InteractivePrompt | null;
-    draftStorageScope?: string;
     onsubmit?: (prompt: string) => void;
     onabort?: () => void;
     onopencommands?: () => void;
@@ -47,11 +47,9 @@
     canAbort = false,
     lastError = null,
     usage,
-    prefillPrompt = '',
-    prefillToken = 0,
+    draft = new PromptDraft(),
     availableCommands = [],
     interactivePrompt = null,
-    draftStorageScope = 'default',
     onsubmit,
     onabort,
     onopencommands,
@@ -60,9 +58,8 @@
     oninteractivedismiss,
   }: Props = $props();
 
-  let prompt = $state('');
   let promptField = $state<HTMLTextAreaElement | null>(null);
-  let handledPrefillToken = $state(0);
+  let focusedSeed = 0;
   let copiedMessageId = $state<string | null>(null);
   let promptCursorIndex = $state(0);
   let selectedSlashSuggestionIndex = $state(0);
@@ -102,7 +99,7 @@
   const slashSuggestions = $derived(
     slashSuggestionsDismissed
       ? []
-      : getSlashCommandSuggestions(prompt, promptCursorIndex, runtimeSlashSuggestions),
+      : getSlashCommandSuggestions(draft.text, promptCursorIndex, runtimeSlashSuggestions),
   );
 
   const activeSlashIndex = $derived(
@@ -123,18 +120,6 @@
     const mode = usage.autoCompactEnabled ? 'auto compact on' : 'auto compact off';
     return `Context usage ${used}/${win} (${mode})`;
   });
-
-  const draftStorageKey = $derived(`pi-mobile:prompt-draft:${draftStorageScope}`);
-
-  function saveDraft(value: string) {
-    if (typeof window !== 'undefined' && window.sessionStorage) {
-      if (value.trim().length === 0) {
-        window.sessionStorage.removeItem(draftStorageKey);
-      } else {
-        window.sessionStorage.setItem(draftStorageKey, value);
-      }
-    }
-  }
 
   function checkNearBottom() {
     if (typeof window === 'undefined') return;
@@ -158,32 +143,14 @@
     }
   });
 
-  let activeDraftScope = $state('');
-
   $effect(() => {
-    // Load draft on scope change
-    const key = draftStorageKey;
-    if (key !== activeDraftScope) {
-      activeDraftScope = key;
-      if (typeof window !== 'undefined' && window.sessionStorage) {
-        prompt = window.sessionStorage.getItem(key) ?? '';
-      }
-    }
-  });
-
-  $effect(() => {
-    // Prefill prompt if requested
-    if (prefillToken && prefillToken !== handledPrefillToken && prefillPrompt) {
-      handledPrefillToken = prefillToken;
-      prompt = prefillPrompt;
-      saveDraft(prompt);
-      tick().then(() => {
-        if (promptField) {
-          promptField.focus();
-          promptField.setSelectionRange(prompt.length, prompt.length);
-        }
-      });
-    }
+    if (draft.seeded === focusedSeed) return;
+    focusedSeed = draft.seeded;
+    tick().then(() => {
+      const end = draft.text.length;
+      promptField?.focus();
+      promptField?.setSelectionRange(end, end);
+    });
   });
 
   onMount(() => {
@@ -211,10 +178,9 @@
   });
 
   function handleSubmit() {
-    const trimmed = prompt.trim();
+    const trimmed = draft.text.trim();
     if (!trimmed) return;
-    saveDraft('');
-    prompt = '';
+    draft.text = '';
     slashSuggestionsDismissed = false;
     onsubmit?.(trimmed);
   }
@@ -226,23 +192,21 @@
 
   function handleInput() {
     if (promptField) {
-      promptCursorIndex = promptField.selectionStart ?? prompt.length;
+      promptCursorIndex = promptField.selectionStart ?? draft.text.length;
     }
     slashSuggestionsDismissed = false;
-    saveDraft(prompt);
   }
 
   function handleCursorActivity() {
     if (promptField) {
-      promptCursorIndex = promptField.selectionStart ?? prompt.length;
+      promptCursorIndex = promptField.selectionStart ?? draft.text.length;
     }
   }
 
   function selectSlashSuggestion(suggestion?: SlashCommandSuggestion) {
     if (!suggestion) return;
-    const result = applySlashCommandSuggestion(prompt, promptCursorIndex, suggestion);
-    prompt = result.prompt;
-    saveDraft(prompt);
+    const result = applySlashCommandSuggestion(draft.text, promptCursorIndex, suggestion);
+    draft.text = result.prompt;
     slashSuggestionsDismissed = false;
     tick().then(() => {
       if (promptField) {
@@ -406,7 +370,7 @@
       <span class="composer-prefix">$</span>
       <textarea
         bind:this={promptField}
-        bind:value={prompt}
+        bind:value={draft.text}
         rows="3"
         placeholder="Ask pi to change the active repository..."
         oninput={handleInput}
@@ -469,7 +433,7 @@
         type="button"
         onpointerdown={handleSendPointerDown}
         onclick={handleSubmit}
-        disabled={prompt.trim().length === 0}
+        disabled={draft.text.trim().length === 0}
       >
         Send <span class="send-button-model">{sendButtonModel}</span>
       </button>

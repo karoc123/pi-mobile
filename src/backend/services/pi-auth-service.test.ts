@@ -13,6 +13,7 @@ import { AuthService } from './auth-service.js';
 
 import type { AppConfig } from '../config.js';
 import { PiAuthService } from './pi-auth-service.js';
+import { testConfig } from '../test-support/config.js';
 
 describe('PiAuthService', () => {
   let tempDir = '';
@@ -278,18 +279,9 @@ describe('PiAuthService', () => {
 });
 
 function createConfig(piAgentDir: string): AppConfig {
-  return {
-    nodeEnv: 'test',
-    host: '127.0.0.1',
-    port: 3000,
-    appPassword: 'secret-pass',
-    workspaceRoot: '/workspace',
-    modelUsagePath: '/tmp/model-usage.json',
-    logsDirPath: '/tmp/logs',
+  return testConfig('/workspace', {
     logLevel: 'info',
-    sessionCookieName: 'pi_mobile_session',
-    sessionCookieSecure: false,
     piAgentDir,
     piSessionDir: path.join(piAgentDir, 'sessions'),
-  };
+  });
 }

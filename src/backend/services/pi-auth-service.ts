@@ -11,7 +11,8 @@ import type { PiAuthProviderState } from '../../shared/contracts.js';
 import type { AppConfig } from '../config.js';
 import { PiOAuthLogin } from './pi-oauth-login.js';
 
-export type PiAuthErrorCode = 'unknown_provider' | 'invalid_token' | 'login_conflict';
+export type PiAuthErrorCode =
+  'unknown_provider' | 'invalid_token' | 'invalid_response' | 'login_conflict' | 'login_not_found';
 
 export class PiAuthServiceError extends Error {
   constructor(
@@ -54,6 +55,25 @@ export class PiAuthService {
 
   getLogin(owner: string) {
     return this.loginFlow?.owner === owner ? this.loginFlow : null;
+  }
+
+  /** The owner's login with this id; anything else is reported as not found. */
+  requireLogin(owner: string, id: unknown) {
+    const flow = this.getLogin(owner);
+    if (!flow || flow.state.id !== id) {
+      throw new PiAuthServiceError('login_not_found', 'Sign-in was not found.');
+    }
+    return flow;
+  }
+
+  respondLogin(owner: string, id: string, promptId: string, answer: string) {
+    const flow = this.getLogin(owner);
+    if (!flow || flow.state.id !== id || !flow.answer(promptId, answer)) {
+      throw new PiAuthServiceError(
+        'invalid_response',
+        'This response is invalid or expired. For browser sign-in, paste the complete callback URL.',
+      );
+    }
   }
 
   async startLogin(owner: string, provider: string, method: 'device_code' | 'browser') {

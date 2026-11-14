@@ -1,11 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte';
 
-  import type { SelectedRepo, SessionResponse } from '../shared/contracts.js';
+  import type { SelectedRepo } from '../shared/contracts.js';
   import type { ThemeName } from './components/AppMenu.svelte';
   import LoginScreen from './components/LoginScreen.svelte';
   import Workspace from './components/Workspace.svelte';
-  import { apiFetch, setUnauthorizedHandler, toErrorMessage } from './lib/api.js';
+  import { api, setUnauthorizedHandler, toErrorMessage } from './lib/api.js';
 
   const themeStorageKey = 'pimobile.theme';
 
@@ -29,7 +29,7 @@
 
   async function checkSession() {
     try {
-      const session = await apiFetch<SessionResponse>('/api/auth/session');
+      const session = await api.call('GET /api/auth/session');
       authChecked = true;
       authenticated = session.authenticated;
       loginError = '';

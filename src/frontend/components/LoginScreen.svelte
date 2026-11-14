@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { SessionResponse } from '../../shared/contracts.js';
-  import { apiFetch, toErrorMessage } from '../lib/api.js';
+  import { api, toErrorMessage } from '../lib/api.js';
 
   interface Props {
     initialError?: string;
@@ -29,10 +29,7 @@
     errorMessage = '';
 
     try {
-      const session = await apiFetch<SessionResponse>('/api/auth/login', {
-        method: 'POST',
-        body: JSON.stringify({ password: trimmed }),
-      });
+      const session = await api.call('POST /api/auth/login', { password: trimmed });
       await onLogin(session);
     } catch (error) {
       errorMessage = toErrorMessage(error);

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { FileDocument } from '../../shared/contracts.js';
 import * as apiModule from '../lib/api.js';
+import { mockApiCall } from '../lib/api-mock.js';
 import { editorState } from '../lib/editor-state.svelte.js';
 import { toast } from '../lib/toast.svelte.js';
 import EditorView from './EditorView.svelte';
@@ -15,7 +16,7 @@ describe('EditorView', () => {
   });
 
   it('renders file browser and loads entries when active', async () => {
-    vi.spyOn(apiModule, 'apiFetch').mockResolvedValue({
+    vi.spyOn(apiModule.api, 'call').mockResolvedValue({
       currentPath: '.',
       entries: [
         { name: 'README.md', relativePath: 'README.md', kind: 'file' },
@@ -32,14 +33,14 @@ describe('EditorView', () => {
   });
 
   it('renders image preview using raw file endpoint for images', async () => {
-    vi.spyOn(apiModule, 'apiFetch').mockImplementation(async (url: string) => {
-      if (url.includes('/browse')) {
+    mockApiCall((route) => {
+      if (route === 'GET /api/files/browse') {
         return {
           currentPath: '.',
           entries: [{ name: 'pixel.png', relativePath: 'pixel.png', kind: 'file' }],
         };
       }
-      if (url.includes('/content')) {
+      if (route === 'GET /api/files/content') {
         return {
           path: 'pixel.png',
           content: '',
@@ -93,18 +94,18 @@ describe('EditorView', () => {
         mimeType: null,
       };
       vi.spyOn(window, 'confirm').mockReturnValue(true);
-      const fetch = vi.spyOn(apiModule, 'apiFetch').mockImplementation(async (url) => {
-        const path = new URL(url, 'http://localhost').searchParams.get('path')!;
-        return url.includes('/browse')
+      let finish!: () => void;
+      const call = mockApiCall((route, input) => {
+        if (route.startsWith('POST ')) {
+          return new Promise<void>((resolve) => {
+            finish = resolve;
+          });
+        }
+        const path = String(input?.path);
+        return route === 'GET /api/files/browse'
           ? { currentPath: path, entries: [] }
           : { path, content: '', kind: 'binary', mimeType: null };
       });
-      let finish!: () => void;
-      const post = vi.spyOn(apiModule.api, 'post').mockReturnValue(
-        new Promise<void>((resolve) => {
-          finish = resolve;
-        }),
-      );
       const changed = vi.fn();
       render(EditorView, { active: true, onworkspacechange: changed });
       await fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
@@ -122,7 +123,8 @@ describe('EditorView', () => {
           target: { value: 'seed' },
         });
       await fireEvent.click(screen.getByRole('button', { name: submit }));
-      expect(post).toHaveBeenCalledExactlyOnceWith(`/api/files/${endpoint}`, body);
+      const posts = call.mock.calls.filter(([route]) => route.startsWith('POST '));
+      expect(posts).toEqual([[`POST /api/files/${endpoint}`, body]]);
       expect(
         (screen.getByRole('button', { name: 'Working...' }) as HTMLButtonElement).disabled,
       ).toBe(true);
@@ -136,7 +138,7 @@ describe('EditorView', () => {
       expect(editorState.selectedFilePath).toBe(
         endpoint === 'delete' ? '' : endpoint === 'create-directory' ? 'src/original' : nextPath,
       );
-      expect(fetch).toHaveBeenCalledTimes(
+      expect(call.mock.calls.filter(([route]) => route.startsWith('GET '))).toHaveLength(
         endpoint === 'delete' || endpoint === 'create-directory' ? 1 : 2,
       );
       expect(screen.queryByRole('dialog')).toBeNull();
@@ -152,7 +154,7 @@ describe('EditorView', () => {
       mimeType: null,
     };
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-    const post = vi.spyOn(apiModule.api, 'post').mockRejectedValue(new Error('Delete denied'));
+    const post = vi.spyOn(apiModule.api, 'call').mockRejectedValue(new Error('Delete denied'));
     const changed = vi.fn();
     render(EditorView, { onworkspacechange: changed });
     await fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
@@ -173,14 +175,14 @@ describe('EditorView', () => {
   });
 
   it('does NOT trigger duplicate openFile fetches on file selection', async () => {
-    const fetchSpy = vi.spyOn(apiModule, 'apiFetch').mockImplementation(async (url: string) => {
-      if (url.includes('/browse')) {
+    const fetchSpy = mockApiCall((route) => {
+      if (route === 'GET /api/files/browse') {
         return {
           currentPath: '.',
           entries: [{ name: 'test.txt', relativePath: 'test.txt', kind: 'file' }],
         };
       }
-      if (url.includes('/content')) {
+      if (route === 'GET /api/files/content') {
         return {
           path: 'test.txt',
           content: 'hello test',
@@ -211,8 +213,8 @@ describe('EditorView', () => {
 
     await new Promise((resolve) => setTimeout(resolve, 50));
 
-    const contentCalls = fetchSpy.mock.calls.filter(([url]) =>
-      String(url).includes('/api/files/content'),
+    const contentCalls = fetchSpy.mock.calls.filter(
+      ([route]) => route === 'GET /api/files/content',
     );
     expect(contentCalls).toHaveLength(1);
   });

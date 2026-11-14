@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { FileDocument } from '../../shared/contracts.js';
 import * as apiModule from './api.js';
+import { mockApiCall } from './api-mock.js';
 import { toast } from './toast.svelte.js';
 import { EditorState } from './editor-state.svelte.js';
 
@@ -24,9 +25,9 @@ describe('EditorState', () => {
       resolveSecondFetch = resolve;
     });
 
-    vi.spyOn(apiModule, 'apiFetch').mockImplementation(async (url: string) => {
-      if (url.includes('first.txt')) return firstPromise;
-      if (url.includes('second.txt')) return secondPromise;
+    mockApiCall((_route, input) => {
+      if (input?.path === 'first.txt') return firstPromise;
+      if (input?.path === 'second.txt') return secondPromise;
       return {} as FileDocument;
     });
 
@@ -68,7 +69,7 @@ describe('EditorState', () => {
       resolveFetch = resolve;
     });
 
-    vi.spyOn(apiModule, 'apiFetch').mockReturnValue(fetchPromise);
+    vi.spyOn(apiModule.api, 'call').mockReturnValue(fetchPromise);
 
     // Initial state: doc already loaded once
     state.selectedDocument = {
@@ -114,7 +115,7 @@ describe('EditorState', () => {
 
   it('retains the directory and document and reports failed reads', async () => {
     state.entries = [{ name: 'notes', relativePath: 'notes', kind: 'file' }];
-    vi.spyOn(apiModule, 'apiFetch').mockRejectedValue(new Error('Read denied'));
+    vi.spyOn(apiModule.api, 'call').mockRejectedValue(new Error('Read denied'));
     await state.browse('missing');
     expect(state.entries).toHaveLength(1);
     expect(state.currentPath).toBe('.');

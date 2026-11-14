@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { GitDiffResponse } from '../../shared/contracts.js';
 import * as apiModule from '../lib/api.js';
+import { mockApiCall } from '../lib/api-mock.js';
 import DiffView from './DiffView.svelte';
 
 describe('DiffView', () => {
@@ -11,7 +12,7 @@ describe('DiffView', () => {
   });
 
   it('renders clean state when there are no diffs', async () => {
-    vi.spyOn(apiModule, 'apiFetch').mockResolvedValue({
+    vi.spyOn(apiModule.api, 'call').mockResolvedValue({
       files: [],
       sync: { ahead: 0, behind: 0, hasUpstream: true },
     } as GitDiffResponse);
@@ -50,12 +51,13 @@ describe('DiffView', () => {
         sync: { ahead: 1, behind: 0, hasUpstream: true },
       };
 
-      const fetch = vi.spyOn(apiModule, 'apiFetch').mockResolvedValue(mockDiff);
       let finish!: () => void;
-      const post = vi.spyOn(apiModule.api, 'post').mockReturnValue(
-        new Promise<void>((resolve) => {
-          finish = resolve;
-        }),
+      const call = mockApiCall((route) =>
+        route === 'POST /api/git/hunk'
+          ? new Promise<void>((resolve) => {
+              finish = resolve;
+            })
+          : mockDiff,
       );
       const changed = vi.fn();
 
@@ -64,20 +66,20 @@ describe('DiffView', () => {
       const label = `${action[0].toUpperCase()}${action.slice(1)} hunk`;
       const button = (await screen.findByRole('button', { name: label })) as HTMLButtonElement;
       await fireEvent.click(button);
-      expect(post).toHaveBeenCalledExactlyOnceWith('/api/git/hunk', {
+      expect(call).toHaveBeenCalledWith('POST /api/git/hunk', {
         diff: mockDiff.files[0].hunks[0].diff,
         action,
       });
       expect(button.disabled).toBe(true);
       finish();
       await waitFor(() => expect(button.disabled).toBe(false));
-      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(call.mock.calls.filter(([route]) => route === 'GET /api/git/diff')).toHaveLength(2);
       expect(changed).toHaveBeenCalledTimes(action === 'revert' ? 1 : 0);
     },
   );
 
   it('opens actions menu with git operations', async () => {
-    vi.spyOn(apiModule, 'apiFetch').mockResolvedValue({
+    vi.spyOn(apiModule.api, 'call').mockResolvedValue({
       files: [],
       sync: { ahead: 0, behind: 0, hasUpstream: true },
     } as GitDiffResponse);
@@ -91,14 +93,14 @@ describe('DiffView', () => {
     expect(screen.getByRole('menuitem', { name: 'Create branch…' })).toBeTruthy();
   });
   it('shows an initial error instead of claiming the working tree is clean', async () => {
-    vi.spyOn(apiModule, 'apiFetch').mockRejectedValue(new Error('git unavailable'));
-    render(DiffView, { active: true, workspaceChange: { version: 0 } });
+    vi.spyOn(apiModule.api, 'call').mockRejectedValue(new Error('git unavailable'));
+    render(DiffView, { active: true, workspaceChange: { path: '', version: 0 } });
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('git unavailable'));
     expect(screen.queryByText('Working tree clean')).toBeNull();
   });
 
   it('loads once on mount, debounces watcher bursts and keeps existing hunks on refresh failure', async () => {
-    const fetch = vi.spyOn(apiModule, 'apiFetch').mockResolvedValue({
+    const fetch = vi.spyOn(apiModule.api, 'call').mockResolvedValue({
       files: [
         {
           path: 'keep.txt',
@@ -112,11 +114,15 @@ describe('DiffView', () => {
       ],
       sync: { ahead: 0, behind: 0, hasUpstream: false },
     });
-    const { rerender } = render(DiffView, { active: true, workspaceChange: { version: 0 } });
+    const { rerender } = render(DiffView, {
+      active: true,
+      workspaceChange: { path: '', version: 0 },
+    });
     await waitFor(() => expect(screen.getByText('keep.txt')).toBeTruthy());
     expect(fetch).toHaveBeenCalledTimes(1);
     fetch.mockRejectedValue(new Error('refresh failed'));
-    for (const version of [1, 2, 3]) await rerender({ active: true, workspaceChange: { version } });
+    for (const version of [1, 2, 3])
+      await rerender({ active: true, workspaceChange: { path: '', version } });
     expect(fetch).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('refresh failed'));
     expect(fetch).toHaveBeenCalledTimes(2);
@@ -124,7 +130,7 @@ describe('DiffView', () => {
   });
 
   it('dismisses the actions menu with Escape or an outside tap', async () => {
-    vi.spyOn(apiModule, 'apiFetch').mockResolvedValue({
+    vi.spyOn(apiModule.api, 'call').mockResolvedValue({
       files: [],
       sync: { ahead: 0, behind: 0, hasUpstream: false },
     });

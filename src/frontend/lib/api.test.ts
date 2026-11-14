@@ -84,7 +84,7 @@ describe('apiFetch and api', () => {
     vi.mocked(fetch).mockResolvedValue(
       new Response(JSON.stringify({ error: { message: 'Invalid password.' } }), { status: 401 }),
     );
-    await expect(api.post('/api/auth/login', { password: 'wrong' })).rejects.toThrow(
+    await expect(api.call('POST /api/auth/login', { password: 'wrong' })).rejects.toThrow(
       'Invalid password.',
     );
     expect(unauthorized).not.toHaveBeenCalled();
@@ -130,27 +130,27 @@ describe('apiFetch and api', () => {
     await expect(apiFetch('/api/bad-gateway')).rejects.toThrow('Request failed with status 502.');
   });
 
-  it('provides get, post, put, and del helper methods', async () => {
-    (globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({ ok: true }),
-    });
+  it('sends POST input as JSON and GET/DELETE input as query string', async () => {
+    const fetchMock = globalThis.fetch as ReturnType<typeof vi.fn>;
+    fetchMock.mockResolvedValue({ ok: true, status: 200, json: async () => ({ ok: true }) });
 
-    await api.get('/api/test-get');
-    expect((globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0][1].method).toBe('GET');
+    await api.call('POST /api/git/commit', { message: 'msg' });
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/git/commit');
+    expect(fetchMock.mock.calls[0][1].method).toBe('POST');
+    expect(fetchMock.mock.calls[0][1].body).toBe(JSON.stringify({ message: 'msg' }));
 
-    await api.post('/api/test-post', { foo: 'bar' });
-    expect((globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[1][1].method).toBe('POST');
-    expect((globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[1][1].body).toBe(
-      JSON.stringify({ foo: 'bar' }),
-    );
+    await api.call('GET /api/logs', { limit: 5, level: undefined, search: 'a b' });
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/logs?limit=5&search=a+b');
+    expect(fetchMock.mock.calls[1][1].method).toBe('GET');
 
-    await api.put('/api/test-put', { bar: 'baz' });
-    expect((globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[2][1].method).toBe('PUT');
+    await api.call('POST /api/git/stage-all');
+    expect(fetchMock.mock.calls[2][1].body).toBeUndefined();
 
-    await api.del('/api/test-del');
-    expect((globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[3][1].method).toBe('DELETE');
+    await api.call('DELETE /api/logs');
+    expect(fetchMock.mock.calls[3]).toEqual([
+      '/api/logs',
+      expect.objectContaining({ method: 'DELETE' }),
+    ]);
   });
 });
 

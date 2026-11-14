@@ -6,23 +6,32 @@ import type { SelectedRepo, WorkspaceEntry } from '../../shared/contracts.js';
 import { relativeFrom, resolveWithin } from '../utils/path-utils.js';
 import { runCommand } from '../utils/process.js';
 
+type RepoActivation = (repo: SelectedRepo) => Promise<void>;
+
+/**
+ * Owns the selected repository. Every selection (default, pick, clone) runs the
+ * activation hook (file watcher, agent session) one at a time, in the order the
+ * selections resolve, so a slow activation can never overtake a newer pick.
+ * Re-selecting the active repository skips the hook (no watcher restart on the Pi).
+ */
 export class WorkspaceService {
   private currentRepo: SelectedRepo | null = null;
+  private activation: Promise<void> = Promise.resolve();
+  private activePath: string | null = null;
 
   constructor(
     private readonly rootPath: string,
     private readonly defaultRepo?: string,
+    private readonly activate: RepoActivation = async () => {},
   ) {}
 
   async initializeDefaultRepo() {
     if (this.defaultRepo) {
-      this.currentRepo = await this.resolveRepo(this.defaultRepo);
-      return this.currentRepo;
+      return this.select(await this.resolveRepo(this.defaultRepo));
     }
 
     if (await isGitRepo(this.rootPath)) {
-      this.currentRepo = createSelectedRepo(this.rootPath, this.rootPath);
-      return this.currentRepo;
+      return this.select(createSelectedRepo(this.rootPath, this.rootPath));
     }
 
     return null;
@@ -59,8 +68,7 @@ export class WorkspaceService {
   }
 
   async selectRepo(relativePath: string) {
-    this.currentRepo = await this.resolveRepo(relativePath);
-    return this.currentRepo;
+    return this.select(await this.resolveRepo(relativePath));
   }
 
   async cloneRepo(remoteUrl: string, destinationPath?: string) {
@@ -89,8 +97,7 @@ export class WorkspaceService {
     }
 
     resolveWithin(this.rootPath, relativeFrom(this.rootPath, repositoryRoot));
-    this.currentRepo = createSelectedRepo(this.rootPath, repositoryRoot);
-    return this.currentRepo;
+    return this.select(createSelectedRepo(this.rootPath, repositoryRoot));
   }
 
   requireCurrentRepo() {
@@ -99,6 +106,19 @@ export class WorkspaceService {
     }
 
     return this.currentRepo;
+  }
+
+  private async select(repo: SelectedRepo) {
+    this.currentRepo = repo;
+    const activation = this.activation.then(async () => {
+      if (this.activePath !== repo.absolutePath) {
+        await this.activate(repo);
+        this.activePath = repo.absolutePath;
+      }
+    });
+    this.activation = activation.catch(() => {});
+    await activation;
+    return repo;
   }
 
   private async resolveRepo(relativePath: string) {

@@ -12,6 +12,7 @@ import { LogService } from './services/log-service.js';
 import { WorkspaceService } from './services/workspace-service.js';
 import { PiAuthServiceError } from './services/pi-auth-service.js';
 import { runCommand } from './utils/process.js';
+import { TEST_PASSWORD, testConfig } from './test-support/config.js';
 
 describe('Authenticated file transport', () => {
   let root: string;
@@ -23,32 +24,21 @@ describe('Authenticated file transport', () => {
   beforeEach(async () => {
     root = await mkdtemp(path.join(os.tmpdir(), '.pi-raw-'));
     await runCommand('git', ['init', root]);
-    const config = {
-      nodeEnv: 'test' as const,
-      host: '127.0.0.1',
-      port: 3000,
-      appPassword: 'password',
-      workspaceRoot: root,
-      modelUsagePath: path.join(root, 'usage.json'),
-      logsDirPath: path.join(root, 'logs'),
-      logLevel: 'error' as const,
-      sessionCookieName: 'session',
-      sessionCookieSecure: false,
-    };
+    const config = testConfig(root, { logLevel: 'error' });
     logs = new LogService({ logDirPath: config.logsDirPath, minLevel: 'error' });
     const workspaceService = new WorkspaceService(root);
     await workspaceService.initializeDefaultRepo();
     files = new FileService();
     app = createApp({
       config,
-      authService: new AuthService('password'),
+      authService: new AuthService(TEST_PASSWORD),
       logService: logs,
       workspaceService,
       fileService: files,
       piAuthService: { loginToken },
       serverStartedAt: new Date(),
     } as never);
-    const response = await request(app).post('/api/auth/login').send({ password: 'password' });
+    const response = await request(app).post('/api/auth/login').send({ password: TEST_PASSWORD });
     cookie = [response.get('Set-Cookie')!].flat();
   });
   afterEach(async () => {

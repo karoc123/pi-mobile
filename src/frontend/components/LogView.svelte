@@ -2,12 +2,8 @@
   import { onMount } from 'svelte';
   import { SvelteMap, SvelteURLSearchParams } from 'svelte/reactivity';
 
-  import type {
-    BackendLogEntry,
-    BackendLogLevel,
-    BackendLogQueryResponse,
-  } from '../../shared/contracts.js';
-  import { api, apiFetch, run, toErrorMessage } from '../lib/api.js';
+  import type { BackendLogEntry, BackendLogLevel } from '../../shared/contracts.js';
+  import { api, run, toErrorMessage } from '../lib/api.js';
 
   const maxVisibleLogEntries = 600;
 
@@ -82,26 +78,13 @@
     }
 
     try {
-      const query = new SvelteURLSearchParams();
-      query.set('limit', '200');
-
-      if (!refresh && entries.length > 0) {
-        query.set('beforeSeq', String(entries[0].seq));
-      }
-
-      if (levelFilter) {
-        query.set('level', levelFilter);
-      }
-
-      if (sourceFilter) {
-        query.set('source', sourceFilter);
-      }
-
-      if (searchFilter) {
-        query.set('search', searchFilter);
-      }
-
-      const response = await apiFetch<BackendLogQueryResponse>(`/api/logs?${query.toString()}`);
+      const response = await api.call('GET /api/logs', {
+        limit: 200,
+        beforeSeq: !refresh && entries.length > 0 ? entries[0].seq : undefined,
+        level: levelFilter || undefined,
+        source: sourceFilter || undefined,
+        search: searchFilter || undefined,
+      });
       if (id !== logRequestId) return;
       entries = refresh ? response.entries : mergeLogEntries(entries, response.entries);
       entries = entries.slice(-maxVisibleLogEntries);
@@ -136,7 +119,7 @@
 
     await run(
       async () => {
-        await api.del('/api/logs');
+        await api.call('DELETE /api/logs');
         entries = [];
         hasMore = false;
         lastError = '';

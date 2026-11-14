@@ -1,6 +1,6 @@
 import type { FileDocument, FileEntry } from '../../shared/contracts.js';
 import { toast } from './toast.svelte.js';
-import { apiFetch, toErrorMessage } from './api.js';
+import { api, toErrorMessage } from './api.js';
 
 export class EditorState {
   currentPath = $state('.');
@@ -21,9 +21,7 @@ export class EditorState {
     const id = ++this.browseRequestId;
     this.loading = true;
     try {
-      const response = await apiFetch<{ currentPath: string; entries: FileEntry[] }>(
-        `/api/files/browse?path=${encodeURIComponent(path)}`,
-      );
+      const response = await api.call('GET /api/files/browse', { path });
       if (id !== this.browseRequestId) return;
       this.currentPath = response.currentPath;
       this.entries = response.entries;
@@ -38,9 +36,7 @@ export class EditorState {
   async openFile(path: string): Promise<boolean> {
     const requestId = ++this.openFileRequestId;
     try {
-      const fileDoc = await apiFetch<FileDocument>(
-        `/api/files/content?path=${encodeURIComponent(path)}`,
-      );
+      const fileDoc = await api.call('GET /api/files/content', { path });
       if (requestId !== this.openFileRequestId) {
         return false;
       }

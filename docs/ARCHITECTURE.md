@@ -55,6 +55,7 @@ pushes a snapshot.
   1. **Chat:** Feeds interactions directly into the active `pi` execution process. Utilizes modular Markdown text parsing with responsive fullscreen viewports for generated code blocks. Embedded `<ToolCalls>` provides structured, collapsible tool inspections via native `<details>`.
   2. **Git Diff:** Uses `diff2html` in explicit `line-by-line` layout configuration. Hunk actions (`stage`, `unstage`, `revert`) route through a single consolidated endpoint `POST /api/git/hunk`. Header shows remote sync state (`↑ ahead`, `↓ behind`, or up-to-date) and commit counters.
   3. **Editor:** A touch-first text editing surface implemented with **CodeMirror 6** (editor and language modules loaded on demand), ensuring fluid virtual keyboard integration, real-time syntax highlighting, and file actions powered by raw binary/text transport.
+- **View logic in `lib/`:** Components keep markup and wiring; testable logic lives beside them: `file-actions.ts` (editor file actions as one table: target path, server call, follow-up), `paths.ts` (repo-relative path helpers), `prompt-draft.svelte.ts` (per-repo composer draft in sessionStorage; other surfaces `seed` it), `workspace-change.ts` (the `{ path, version }` signal that tells Diff and Editor to reload).
 - **Native Elements:** Dialogs and bottom sheets use native `<dialog>` elements for accessible modal semantics without custom overlay wrappers.
 
 ### 2.3 Backend & Tool-Wrapper
@@ -65,6 +66,7 @@ Written in TypeScript running on Node.js, the backend acts as a high-fidelity ro
 - **`Snapshot-Push WebSocket Architecture`:** The backend delivers initial state upon connection and after any session mutation via the `snapshot` envelope. Live deltas (`chat_message_added`, `chat_message_updated`, `agent_status`) keep the client perfectly in sync without polling.
 - **`GitService`:** Parses `git diff -U3` into structural JSON objects, making raw line offsets and hunk chunks readable for the frontend. Applies hunk staging, unstaging, and reverts via `git apply`.
 - **`FileService`:** Executes raw text and binary file operations with streaming and atomic rename guarantees. Non-text files are recognized via NUL-byte inspection in the first 8 KB. Streaming uploads and JSON editor saves share one atomic write path, preserve existing permissions and internal symlinks, reject uploads over 50 MiB, and remove temporary files on failure.
+- **`WorkspaceService`:** Single owner of the selected repository. Default repo, picker selection and clone all go through it; it runs the activation hook wired in `index.ts` (rebind the watcher, then `PiAgentService.selectRepo`) strictly one at a time and skips re-activating the repository that is already active. HTTP routes read the current repo from here; clients learn about the switch from the agent snapshot/status, which carries `repo` (there is no separate repo envelope).
 - **`WatcherService`:** Watches the selected repository with `chokidar` and broadcasts `workspace_changed` events. Internal runtime directories (`.pi-mobile`, `.pi`) and logs/session paths are ignored.
 - **`ModelUsageStore`:** Counts accepted prompts per `provider/model` in a small JSON file (`model-usage.json`) and ranks the model palette by current model, usage count, availability and name.
 - **`Test Provider`:** Setting `PI_TEST_PROVIDER=1` activates an in-process faux provider within `ModelRuntime` for fast, offline, deterministic unit and Playwright E2E testing.
@@ -85,11 +87,13 @@ The companion Android application connects to this backend over the authenticate
 
 - `POST /api/auth/login`, `GET /api/auth/session`
 - `GET /api/agent/state?minimal=true` (shared `AgentMinimalState` contract, including `usage.totalCost`)
-- `POST /api/agent/prompt`, `POST /api/agent/abort`, `POST /api/agent/new-session`
+- `POST /api/agent/prompt`, `POST /api/agent/abort`, `POST /api/agent/new-session` (same behavior as the `new-session` command: keeps the current model and thinking level)
 - `GET /api/workspaces/browse`, `POST /api/workspaces/select`
 - `POST /api/git/commit`
 
 All API responses follow standard contracts: success payloads return JSON data or `{ ok: true }`, and error responses return `{ ok: false, error: { code, message, ... } }` accompanied by matching HTTP status codes.
+
+JSON routes are declared once in `src/shared/api.ts`: a table of `"METHOD /path"` keys with TypeBox input schemas (body for POST, query for GET/DELETE) and response types. The backend registers handlers with `registerApiRoute`, which validates input and rejects invalid requests with `400 bad_request`; the frontend calls the same keys through `api.call(route, input)`, so URLs, inputs and responses are type-checked on both sides. Frontend code imports that module type-only, keeping TypeBox out of the client bundle. Streaming and raw-file routes (SSE, `/api/files/raw`) and `/api/agent/state` stay outside the table. Service errors are translated to HTTP status codes in one place, the error handler in `app.ts`. `src/backend/wear-os-contract.test.ts` replays the watch's requests (headers, bodies) and checks the responses against its Kotlin models; update it together with the Wear OS app.
 
 ---
 
@@ -130,16 +134,17 @@ Tool execution traces are embedded directly in chat messages:
 To eliminate CPU-intensive polling on low-power devices:
 
 1. When a client establishes a WebSocket connection, the backend immediately sends a full `snapshot` envelope containing all active messages, tools, usage, and runtime phase.
-2. Repository and session creation are serialized to prevent concurrent selections from binding an agent to the wrong directory. Interactive questions are cleared on session changes.
+2. Repository activation is serialized in `WorkspaceService`, and `PiAgentService` additionally serializes its own session creation, so concurrent selections never bind an agent to the wrong directory. Interactive questions are cleared on session changes.
 3. Any session-level reset (`new-session`, `resume`, `fork`, `tree`, `compact`, `bash`) triggers a fresh `snapshot` broadcast.
 4. At `agent_settled`, the backend refreshes the transcript (including deferred bash results) and emits the final idle status. Auto-compaction also publishes a fresh snapshot.
-5. The frontend maintains its active conversation state purely from push envelopes, with zero HTTP polling during idle or active execution. Returning from more than ten seconds in the background, or a network online event, reconnects the socket to obtain a fresh snapshot.
+5. Backend and frontend fold every envelope through the same pure reducer `applyAgentEnvelope` (`src/shared/agent-state.ts`), so the client state converges on the server snapshot. `agent_status` carries the full snapshot except `messages`, including `interactivePrompt`. SDK session events are translated into envelopes by the pure `translateSessionEvent` (`pi-agent-events.ts`); `PiAgentService` only runs the resulting effects.
+6. The frontend maintains its active conversation state purely from push envelopes, with zero HTTP polling during idle or active execution. Returning from more than ten seconds in the background, or a network online event, reconnects the socket to obtain a fresh snapshot.
 
 ### 3.5 Clone-From-Picker Workflow
 
 1. The user enters a remote URL (and optional destination path) in the picker.
 2. The frontend calls `POST /api/workspaces/clone`.
-3. The backend clones inside `WORKSPACE_ROOT`, validates the repository, and activates it via `activateRepo()`.
+3. The backend clones inside `WORKSPACE_ROOT`, validates the repository, and activates it through `WorkspaceService` like any other selection.
 4. Watchers and agent session context are rebound to the newly cloned repository immediately.
 
 ---

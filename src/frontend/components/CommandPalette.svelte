@@ -1,13 +1,12 @@
 <script lang="ts">
+  import type { AgentCommandRequest } from '../../shared/api.js';
   import type {
-    AgentCommandRequest,
-    AgentCommandResponse,
     AgentCommandState,
     AgentModelOption,
     AgentThinkingLevel,
     AgentThinkingLevelOption,
   } from '../../shared/contracts.js';
-  import { apiFetch, toErrorMessage } from '../lib/api.js';
+  import { api, toErrorMessage } from '../lib/api.js';
   import { SLASH_COMMAND_ALIASES, SLASH_COMMANDS } from '../lib/command-suggestions.js';
   import { toast } from '../lib/toast.svelte.js';
   import ChoiceGroup from './ChoiceGroup.svelte';
@@ -95,7 +94,7 @@
     loading = true;
 
     try {
-      commandState = await apiFetch<AgentCommandState>('/api/agent/command-state');
+      commandState = await api.call('GET /api/agent/command-state');
       if (commandState) {
         onstatechange?.(commandState);
       }
@@ -110,10 +109,7 @@
     busy = true;
 
     try {
-      const response = await apiFetch<AgentCommandResponse>('/api/agent/command', {
-        method: 'POST',
-        body: JSON.stringify(request),
-      });
+      const response = await api.call('POST /api/agent/command', request);
 
       if (response.message) {
         toast.show(response.message, 'success');

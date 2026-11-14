@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AgentCommandState } from '../../shared/contracts.js';
 import * as apiModule from '../lib/api.js';
+import { mockApiCall } from '../lib/api-mock.js';
 import CommandPalette from './CommandPalette.svelte';
 
 const mockState: AgentCommandState = {
@@ -89,7 +90,7 @@ describe('CommandPalette', () => {
   });
 
   it('loads command state autonomously and renders model picker', async () => {
-    vi.spyOn(apiModule, 'apiFetch').mockResolvedValue(mockState);
+    vi.spyOn(apiModule.api, 'call').mockResolvedValue(mockState);
 
     render(CommandPalette, {
       open: true,
@@ -104,7 +105,7 @@ describe('CommandPalette', () => {
   });
 
   it('filters models by provider, ID and name and restores the list when cleared', async () => {
-    vi.spyOn(apiModule, 'apiFetch').mockResolvedValue(mockState);
+    vi.spyOn(apiModule.api, 'call').mockResolvedValue(mockState);
     render(CommandPalette, { open: true, onclose: () => {} });
 
     const search = await screen.findByRole('searchbox', { name: 'Search models' });
@@ -126,16 +127,9 @@ describe('CommandPalette', () => {
   });
 
   it('executes model switch command when model is clicked', async () => {
-    const apiSpy = vi.spyOn(apiModule, 'apiFetch').mockImplementation(async (url, init) => {
-      if (
-        typeof url === 'string' &&
-        url.includes('/api/agent/command') &&
-        init?.method === 'POST'
-      ) {
-        return { ok: true, message: 'Switched model' };
-      }
-      return mockState;
-    });
+    const apiSpy = mockApiCall((route) =>
+      route === 'POST /api/agent/command' ? { message: 'Switched model', prompt: null } : mockState,
+    );
 
     render(CommandPalette, {
       open: true,
@@ -149,21 +143,15 @@ describe('CommandPalette', () => {
     const gptButton = screen.getByText('openai/gpt-4o').closest('button')!;
     await fireEvent.click(gptButton);
 
-    expect(apiSpy).toHaveBeenCalledWith(
-      '/api/agent/command',
-      expect.objectContaining({
-        method: 'POST',
-        body: JSON.stringify({
-          command: 'set-model',
-          provider: 'openai',
-          modelId: 'gpt-4o',
-        }),
-      }),
-    );
+    expect(apiSpy).toHaveBeenCalledWith('POST /api/agent/command', {
+      command: 'set-model',
+      provider: 'openai',
+      modelId: 'gpt-4o',
+    });
   });
 
   it('renders session metrics, name input, and new session button in /session', async () => {
-    vi.spyOn(apiModule, 'apiFetch').mockResolvedValue(mockState);
+    vi.spyOn(apiModule.api, 'call').mockResolvedValue(mockState);
 
     render(CommandPalette, {
       open: true,
@@ -182,7 +170,7 @@ describe('CommandPalette', () => {
   });
 
   it('resolves legacy alias /name to /session tab', async () => {
-    vi.spyOn(apiModule, 'apiFetch').mockResolvedValue(mockState);
+    vi.spyOn(apiModule.api, 'call').mockResolvedValue(mockState);
 
     render(CommandPalette, {
       open: true,
@@ -198,7 +186,7 @@ describe('CommandPalette', () => {
   });
 
   it('renders runtime settings with ChoiceGroup controls in /settings', async () => {
-    vi.spyOn(apiModule, 'apiFetch').mockResolvedValue(mockState);
+    vi.spyOn(apiModule.api, 'call').mockResolvedValue(mockState);
 
     render(CommandPalette, {
       open: true,
@@ -217,7 +205,7 @@ describe('CommandPalette', () => {
   });
 
   it('triggers onprefill and onclose when clicking a slash command in /commands', async () => {
-    vi.spyOn(apiModule, 'apiFetch').mockResolvedValue(mockState);
+    vi.spyOn(apiModule.api, 'call').mockResolvedValue(mockState);
     const onprefill = vi.fn();
     const onclose = vi.fn();
 

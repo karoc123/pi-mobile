@@ -1,11 +1,8 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import type {
-    SelectedRepo,
-    WorkspaceCloneResult,
-    WorkspaceEntry,
-  } from '../../shared/contracts.js';
-  import { api, apiFetch, run, toErrorMessage } from '../lib/api.js';
+  import type { SelectedRepo, WorkspaceEntry } from '../../shared/contracts.js';
+  import { api, run, toErrorMessage } from '../lib/api.js';
+  import { parentPath } from '../lib/paths.js';
   import Sheet from './Sheet.svelte';
 
   interface Props {
@@ -35,11 +32,7 @@
     errorMessage = '';
 
     try {
-      const response = await apiFetch<{
-        currentPath: string;
-        entries: WorkspaceEntry[];
-        currentRepo: SelectedRepo | null;
-      }>(`/api/workspaces/browse?path=${encodeURIComponent(path)}`);
+      const response = await api.call('GET /api/workspaces/browse', { path });
 
       currentPath = response.currentPath;
       entries = response.entries;
@@ -56,16 +49,6 @@
     }
   });
 
-  function parentPath(pathValue: string) {
-    if (pathValue === '.' || pathValue.length === 0) {
-      return '.';
-    }
-
-    const parts = pathValue.split('/').filter(Boolean);
-    parts.pop();
-    return parts.length === 0 ? '.' : parts.join('/');
-  }
-
   function browseUp() {
     void loadWorkspaces(parentPath(currentPath));
   }
@@ -77,7 +60,7 @@
   async function handleSelect(path: string) {
     await run(
       async () => {
-        const response = await api.post<{ repo: SelectedRepo }>('/api/workspaces/select', { path });
+        const response = await api.call('POST /api/workspaces/select', { path });
         onselect(response.repo);
         onclose();
       },
@@ -97,7 +80,7 @@
 
     await run(
       async () => {
-        const response = await api.post<WorkspaceCloneResult>('/api/workspaces/clone', {
+        const response = await api.call('POST /api/workspaces/clone', {
           remoteUrl: trimmedRemoteUrl,
           destinationPath: trimmedDestinationPath.length > 0 ? trimmedDestinationPath : undefined,
         });

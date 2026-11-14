@@ -13,6 +13,7 @@ import { FileService } from './services/file-service.js';
 import { LogService } from './services/log-service.js';
 import { WorkspaceService } from './services/workspace-service.js';
 import { runCommand } from './utils/process.js';
+import { TEST_PASSWORD, testConfig } from './test-support/config.js';
 
 describe('createApp', () => {
   let tempDir = '';
@@ -35,18 +36,7 @@ describe('createApp', () => {
   });
 
   it('protects workspace routes until a valid login cookie is present', async () => {
-    const config = {
-      nodeEnv: 'test' as const,
-      host: '127.0.0.1',
-      port: 3000,
-      appPassword: 'secret-pass',
-      workspaceRoot: tempDir,
-      modelUsagePath: path.join(tempDir, '.pi-mobile', 'model-usage.json'),
-      logsDirPath: path.join(tempDir, '.pi-mobile', 'logs'),
-      logLevel: 'debug' as const,
-      sessionCookieName: 'pi_mobile_session',
-      sessionCookieSecure: false,
-    };
+    const config = testConfig(tempDir);
     const authService = new AuthService(config.appPassword);
     const logService = new LogService({
       logDirPath: config.logsDirPath,
@@ -119,7 +109,6 @@ describe('createApp', () => {
       authService,
       logService,
       workspaceService,
-      activateRepo: vi.fn(),
       fileService: {
         browse: vi.fn(async () => []),
         readFile: vi.fn(async () => ({ path: 'README.md', content: '# temp repo\n' })),
@@ -187,7 +176,7 @@ describe('createApp', () => {
     expect(unauthorized.body.error.code).toBe('unauthorized');
     expect(typeof unauthorized.headers['x-request-id']).toBe('string');
 
-    const login = await request(app).post('/api/auth/login').send({ password: 'secret-pass' });
+    const login = await request(app).post('/api/auth/login').send({ password: TEST_PASSWORD });
 
     expect(login.status).toBe(200);
     expect(login.headers['set-cookie']).toBeDefined();
@@ -380,18 +369,7 @@ describe('createApp', () => {
   });
 
   it('maps file system errors and rejects repository-root paths on file routes', async () => {
-    const config = {
-      nodeEnv: 'test' as const,
-      host: '127.0.0.1',
-      port: 3000,
-      appPassword: 'secret-pass',
-      workspaceRoot: tempDir,
-      modelUsagePath: path.join(tempDir, '.pi-mobile', 'model-usage.json'),
-      logsDirPath: path.join(tempDir, '.pi-mobile', 'logs'),
-      logLevel: 'debug' as const,
-      sessionCookieName: 'pi_mobile_session',
-      sessionCookieSecure: false,
-    };
+    const config = testConfig(tempDir);
     const logService = new LogService({
       logDirPath: config.logsDirPath,
       minLevel: config.logLevel,
@@ -408,7 +386,7 @@ describe('createApp', () => {
     } as never);
 
     const unauthorized = await request(app).post('/api/files/delete').send({ path: 'README.md' });
-    const cookie = (await request(app).post('/api/auth/login').send({ password: 'secret-pass' }))
+    const cookie = (await request(app).post('/api/auth/login').send({ password: TEST_PASSWORD }))
       .headers['set-cookie'];
     const deleteRoot = await request(app)
       .post('/api/files/delete')

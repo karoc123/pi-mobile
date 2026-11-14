@@ -33,7 +33,7 @@
 
   async function handleLogout() {
     try {
-      await run(() => api.post('/api/auth/logout'));
+      await run(() => api.call('POST /api/auth/logout'));
     } finally {
       onlogout();
     }

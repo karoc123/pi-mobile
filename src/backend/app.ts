@@ -5,32 +5,11 @@ import path from 'node:path';
 import cookieParser from 'cookie-parser';
 import express, { type NextFunction, type Request, type Response } from 'express';
 
-import type {
-  AgentCommandRequest,
-  ApiErrorResponse,
-  BackendHealthResponse,
-  BackendLogLevel,
-  BackendLogQuery,
-  BackendLogQueryResponse,
-  FileCreateDirectoryResult,
-  FileCreateResult,
-  FileDeleteResult,
-  FileDuplicateResult,
-  FileMoveResult,
-  GitBranchesResponse,
-  GitDiffResponse,
-  GitSyncResult,
-  PiAuthLoginTokenRequest,
-  PiAuthOAuthStartRequest,
-  PiAuthOAuthResponseRequest,
-  PiAuthLogoutRequest,
-  PiAuthStatusResponse,
-  SelectedRepo,
-  WorkspaceCloneRequest,
-  WorkspaceCloneResult,
-} from '../shared/contracts.js';
+import type { ApiRoute } from '../shared/api.js';
+import type { ApiErrorResponse, BackendLogLevel } from '../shared/contracts.js';
 
 import type { AppConfig } from './config.js';
+import { parseRouteInput, registerApiRoute, type ApiHandler } from './http/api-route.js';
 import { AuthService } from './services/auth-service.js';
 import { FileService, MAX_FILE_BYTES } from './services/file-service.js';
 import { GitService } from './services/git-service.js';
@@ -47,7 +26,6 @@ type AppServices = {
   authService: AuthService;
   logService: LogService;
   workspaceService: WorkspaceService;
-  activateRepo?: (repo: SelectedRepo) => Promise<void>;
   fileService: FileService;
   gitService: GitService;
   resourceHealthService: ResourceHealthService;
@@ -58,8 +36,22 @@ type AppServices = {
 };
 
 export function createApp(services: AppServices) {
+  const {
+    config,
+    authService,
+    logService,
+    workspaceService,
+    fileService,
+    gitService,
+    piAgentService,
+    piAuthService,
+  } = services;
   const app = express();
-  const httpLog = services.logService.child({ source: 'http' });
+  const on = <R extends ApiRoute>(route: R, handler: ApiHandler<R>) =>
+    registerApiRoute(app, route, handler);
+  const sessionToken = (request: Request) =>
+    request.cookies?.[config.sessionCookieName] as string | undefined;
+  const repo = () => workspaceService.requireCurrentRepo();
 
   app.use((request, response, next) => {
     if (request.path === '/api/files/raw' && request.method === 'PUT') {
@@ -77,509 +69,315 @@ export function createApp(services: AppServices) {
   });
 
   app.use((request, response, next) => {
-    const incomingRequestId = request.header('x-request-id')?.trim();
-    const requestId =
-      incomingRequestId && incomingRequestId.length > 0 ? incomingRequestId : randomUUID();
-    setRequestId(response, requestId);
+    const requestId = request.header('x-request-id')?.trim() || randomUUID();
+    response.locals.requestId = requestId;
     response.setHeader('x-request-id', requestId);
-    next();
-  });
 
-  app.use((request, response, next) => {
-    const requestStartedAt = Date.now();
-    const requestId = getRequestId(response);
-    const suppressRequestLogs = request.method === 'DELETE' && request.path === '/api/logs';
-
-    if (!suppressRequestLogs) {
-      httpLog.info('Request started.', {
-        event: 'request_start',
-        requestId,
-        details: {
-          method: request.method,
-          path: request.path,
-        },
-      });
+    if (request.method === 'DELETE' && request.path === '/api/logs') {
+      return next();
     }
 
+    const startedAt = Date.now();
+    const details = { method: request.method, path: request.path };
+    logService.info('Request started.', {
+      source: 'http',
+      event: 'request_start',
+      requestId,
+      details,
+    });
     response.on('finish', () => {
-      if (suppressRequestLogs) {
-        return;
-      }
-
-      const durationMs = Date.now() - requestStartedAt;
       const level: BackendLogLevel =
         response.statusCode >= 500 ? 'error' : response.statusCode >= 400 ? 'warn' : 'info';
-      services.logService[level]('Request completed.', {
+      logService[level]('Request completed.', {
         source: 'http',
         event: 'request_finish',
         requestId,
         details: {
-          method: request.method,
-          path: request.path,
+          ...details,
           statusCode: response.statusCode,
-          durationMs,
+          durationMs: Date.now() - startedAt,
         },
       });
     });
-
     next();
   });
 
-  const route = <T>(
-    fn: (request: Request, response: Response) => Promise<T> | T,
-  ): express.RequestHandler => {
-    return async (request: Request, response: Response, next: NextFunction) => {
-      try {
-        const result = await fn(request, response);
-        if (!response.headersSent) {
-          response.json(result ?? { ok: true });
-        }
-      } catch (error) {
-        if (error instanceof PiAuthServiceError) {
-          next(
-            new HttpError(
-              error.code === 'login_conflict' ? 409 : 400,
-              'validation_error',
-              error.message,
-              { retriable: false },
-            ),
-          );
-          return;
-        }
-        next(error);
-      }
+  // Public routes.
+
+  on('GET /api/health', async () => {
+    const resources = await services.resourceHealthService.check();
+    return {
+      ok: true,
+      status: resources.allRequiredAccessible ? 'healthy' : 'degraded',
+      serverTime: new Date().toISOString(),
+      startedAt: services.serverStartedAt.toISOString(),
+      uptimeSeconds: Math.floor(process.uptime()),
+      resources,
     };
-  };
-
-  const currentRepo = () => services.workspaceService.requireCurrentRepo();
-
-  const repoRoute = <T>(
-    fn: (repo: SelectedRepo, request: Request, response: Response) => Promise<T> | T,
-  ): express.RequestHandler => {
-    return async (request: Request, response: Response, next: NextFunction) => {
-      try {
-        const repo = currentRepo();
-        const result = await fn(repo, request, response);
-        if (!response.headersSent) {
-          response.json(result ?? { ok: true });
-        }
-      } catch (error) {
-        next(error);
-      }
-    };
-  };
-
-  app.get(
-    '/api/health',
-    route(async () => {
-      const resourceReport = await services.resourceHealthService.check();
-
-      return {
-        ok: true,
-        status: resourceReport.allRequiredAccessible ? 'healthy' : 'degraded',
-        serverTime: new Date().toISOString(),
-        startedAt: services.serverStartedAt.toISOString(),
-        uptimeSeconds: Math.floor(process.uptime()),
-        resources: resourceReport,
-      } satisfies BackendHealthResponse;
-    }),
-  );
-
-  app.get(
-    '/api/auth/session',
-    route((request) => {
-      const authenticated = services.authService.isValid(
-        request.cookies?.[services.config.sessionCookieName],
-      );
-      return {
-        authenticated,
-        repo: authenticated ? services.workspaceService.getCurrentRepo() : null,
-      };
-    }),
-  );
-
-  app.post('/api/auth/login', (request, response) => {
-    const password = getBodyString(request, 'password');
-    const token = services.authService.login(password);
-
-    if (!token) {
-      sendApiError(
-        response,
-        new HttpError(401, 'unauthorized', 'Invalid password.', { retriable: false }),
-      );
-      return;
-    }
-
-    response.cookie(services.config.sessionCookieName, token, {
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: services.config.sessionCookieSecure,
-      path: '/',
-    });
-    response.json({
-      authenticated: true,
-      repo: services.workspaceService.getCurrentRepo(),
-    });
   });
 
-  app.use('/api', requireAuth(services));
+  on('GET /api/auth/session', (_input, request) => {
+    const authenticated = authService.isValid(sessionToken(request));
+    return { authenticated, repo: authenticated ? workspaceService.getCurrentRepo() : null };
+  });
 
-  app.post(
-    '/api/auth/logout',
-    route(async (request, response) => {
-      services.authService.logout(request.cookies?.[services.config.sessionCookieName]);
-      response.clearCookie(services.config.sessionCookieName, { path: '/' });
-      await services.piAuthService.cancelLogin(
-        request.cookies?.[services.config.sessionCookieName],
-      );
-      response.json({ authenticated: false });
-    }),
-  );
-
-  app.get(
-    '/api/pi/auth/status',
-    route(async () => (await services.piAuthService.getStatus()) satisfies PiAuthStatusResponse),
-  );
-
-  const authOwner = (request: Request): string =>
-    request.cookies[services.config.sessionCookieName] as string;
-
-  app.get(
-    '/api/pi/auth/oauth',
-    route((request) => ({
-      login: services.piAuthService.getLogin(authOwner(request))?.state ?? null,
-    })),
-  );
-
-  app.post(
-    '/api/pi/auth/oauth',
-    route(async (request) => {
-      const body = getBodyObject<PiAuthOAuthStartRequest>(request);
-      if (
-        typeof body.provider !== 'string' ||
-        !body.provider.trim() ||
-        (body.method !== undefined && body.method !== 'browser' && body.method !== 'device_code')
-      ) {
-        throw new HttpError(400, 'bad_request', 'Provider and valid login method are required.');
-      }
-      return services.piAuthService.startLogin(
-        authOwner(request),
-        body.provider.trim(),
-        body.method ?? 'device_code',
-      );
-    }),
-  );
-
-  app.post(
-    '/api/pi/auth/oauth/respond',
-    route((request) => {
-      const body = getBodyObject<PiAuthOAuthResponseRequest>(request);
-      const flow = services.piAuthService.getLogin(authOwner(request));
-      if (
-        !flow ||
-        flow.state.id !== body.id ||
-        typeof body.promptId !== 'string' ||
-        typeof body.answer !== 'string' ||
-        body.answer.length > 16_384 ||
-        !flow.answer(body.promptId, body.answer)
-      ) {
-        throw new HttpError(
-          400,
-          'bad_request',
-          'This response is invalid or expired. For browser sign-in, paste the complete callback URL.',
-        );
-      }
-      return { ok: true };
-    }),
-  );
-
-  app.post(
-    '/api/pi/auth/oauth/cancel',
-    route(async (request) => {
-      const body = getBodyObject<{ id: string }>(request);
-      const flow = services.piAuthService.getLogin(authOwner(request));
-      if (!flow || flow.state.id !== body.id) {
-        throw new HttpError(404, 'not_found', 'Sign-in was not found.');
-      }
-      await services.piAuthService.cancelLogin(authOwner(request));
-      return flow.state;
-    }),
-  );
-
-  app.get('/api/pi/auth/oauth/stream', (request, response) => {
-    const owner = authOwner(request);
-    const flow = services.piAuthService.getLogin(owner);
-    if (!flow || flow.state.id !== request.query.id) {
-      sendApiError(response, new HttpError(404, 'not_found', 'Sign-in was not found.'));
+  on('POST /api/auth/login', ({ password }, _request, response) => {
+    const token = authService.login(password);
+    if (!token) {
+      // Answered directly so a mistyped password is not logged as a server failure.
+      sendApiError(response, new HttpError(401, 'unauthorized', 'Invalid password.'));
       return;
     }
-    openEventStream(response, services.shutdownSignal, () => services.authService.isValid(owner));
+    response.cookie(config.sessionCookieName, token, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: config.sessionCookieSecure,
+      path: '/',
+    });
+    return { authenticated: true, repo: workspaceService.getCurrentRepo() };
+  });
+
+  app.use('/api', (request, response, next) => {
+    if (!authService.isValid(sessionToken(request))) {
+      sendApiError(response, new HttpError(401, 'unauthorized', 'Unauthorized.'));
+      return;
+    }
+    next();
+  });
+
+  // Authenticated routes: the gate above guarantees a session token from here on.
+  const owner = (request: Request) => sessionToken(request)!;
+
+  on('POST /api/auth/logout', async (_input, request, response) => {
+    authService.logout(owner(request));
+    response.clearCookie(config.sessionCookieName, { path: '/' });
+    await piAuthService.cancelLogin(owner(request));
+    return { authenticated: false };
+  });
+
+  on('GET /api/pi/auth/status', () => piAuthService.getStatus());
+  on('GET /api/pi/auth/oauth', (_input, request) => ({
+    login: piAuthService.getLogin(owner(request))?.state ?? null,
+  }));
+  on('POST /api/pi/auth/oauth', ({ provider, method }, request) =>
+    piAuthService.startLogin(owner(request), provider.trim(), method ?? 'device_code'),
+  );
+  on('POST /api/pi/auth/oauth/respond', ({ id, promptId, answer }, request) => {
+    piAuthService.respondLogin(owner(request), id, promptId, answer);
+  });
+  on('POST /api/pi/auth/oauth/cancel', async ({ id }, request) => {
+    const flow = piAuthService.requireLogin(owner(request), id);
+    await piAuthService.cancelLogin(owner(request));
+    return flow.state;
+  });
+  on('POST /api/pi/auth/login-token', ({ provider, token }) =>
+    piAuthService.loginToken(provider.trim(), token.trim()),
+  );
+  on('POST /api/pi/auth/logout', ({ provider }) => piAuthService.logout(provider.trim()));
+
+  app.get('/api/pi/auth/oauth/stream', (request, response) => {
+    const sessionOwner = owner(request);
+    const flow = piAuthService.requireLogin(sessionOwner, request.query.id);
+    openEventStream(response, services.shutdownSignal, () => authService.isValid(sessionOwner));
     const unsubscribe = flow.subscribe((state) => {
       response.write(`data: ${JSON.stringify(state)}\n\n`);
     });
     response.on('close', unsubscribe);
   });
 
-  app.post(
-    '/api/pi/auth/login-token',
-    route(async (request) => {
-      const body = getBodyObject<PiAuthLoginTokenRequest>(request);
-      const provider = typeof body.provider === 'string' ? body.provider.trim() : '';
-      const token = typeof body.token === 'string' ? body.token.trim() : '';
+  on('GET /api/workspaces/browse', async ({ path: currentPath = '.' }) => ({
+    currentPath,
+    entries: await workspaceService.browse(currentPath),
+    currentRepo: workspaceService.getCurrentRepo(),
+  }));
 
-      if (!provider || !token) {
-        throw new HttpError(400, 'bad_request', 'Provider and token are required.', {
-          retriable: false,
-        });
+  on('POST /api/workspaces/select', async ({ path: repoPath }) => ({
+    repo: await workspaceService.selectRepo(repoPath),
+  }));
+
+  on('POST /api/workspaces/clone', async ({ remoteUrl, destinationPath }) => {
+    try {
+      const repo = await workspaceService.cloneRepo(
+        remoteUrl.trim(),
+        destinationPath?.trim() || undefined,
+      );
+      return { ok: true, repo };
+    } catch (error) {
+      if (error instanceof Error && error.message.toLowerCase().includes('already exists')) {
+        throw new HttpError(409, 'conflict', 'Destination path already exists.');
       }
+      throw error;
+    }
+  });
 
-      return services.piAuthService.loginToken(provider, token);
-    }),
-  );
+  on('GET /api/files/browse', async ({ path: currentPath = '.' }) => ({
+    currentPath,
+    entries: await fileService.browse(repo(), currentPath),
+  }));
+  on('GET /api/files/content', ({ path: filePath }) => fileService.readFile(repo(), filePath));
+  on('POST /api/files/write', async ({ path: filePath, content }) => {
+    await fileService.writeFile(repo(), entryPath(filePath), content);
+  });
+  on('POST /api/files/create', async ({ path: rawPath, content = '' }) => {
+    const filePath = entryPath(rawPath);
+    await fileService.createFile(repo(), filePath, content);
+    return { ok: true, path: filePath };
+  });
+  on('POST /api/files/create-directory', async ({ path: rawPath }) => {
+    const directoryPath = entryPath(rawPath);
+    await fileService.createDirectory(repo(), directoryPath);
+    return { ok: true, path: directoryPath };
+  });
+  on('POST /api/files/duplicate', async ({ sourcePath, targetPath }) => {
+    const target = entryPath(targetPath);
+    await fileService.duplicateFile(repo(), entryPath(sourcePath), target);
+    return { ok: true, path: target };
+  });
+  for (const route of ['POST /api/files/move', 'POST /api/files/rename'] as const) {
+    on(route, async (input) => {
+      const fromPath = entryPath(input.fromPath);
+      const toPath = entryPath(input.toPath);
+      await fileService.movePath(repo(), fromPath, toPath);
+      return { ok: true, fromPath, toPath };
+    });
+  }
+  on('POST /api/files/delete', async ({ path: rawPath }) => {
+    const filePath = entryPath(rawPath);
+    await fileService.deletePath(repo(), filePath);
+    return { ok: true, path: filePath };
+  });
 
-  app.post(
-    '/api/pi/auth/logout',
-    route(async (request) => {
-      const body = getBodyObject<PiAuthLogoutRequest>(request);
-      const provider = typeof body.provider === 'string' ? body.provider.trim() : '';
-
-      if (!provider) {
-        throw new HttpError(400, 'bad_request', 'Provider is required.', { retriable: false });
+  app.get('/api/files/raw', async (request, response) => {
+    const filePath = entryPath(String(request.query.path ?? ''));
+    const absolutePath = resolveWithin(repo().absolutePath, filePath);
+    const inline =
+      request.query.download !== '1' &&
+      /\.(png|jpe?g|gif|webp|bmp|avif|ico|tiff?)$/i.test(filePath);
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    response.setHeader('Content-Security-Policy', 'sandbox');
+    await new Promise<void>((resolve, reject) => {
+      const done = (error?: Error) => (error ? reject(error) : resolve());
+      if (inline) {
+        response.sendFile(absolutePath, { dotfiles: 'allow' }, done);
+      } else {
+        response.download(absolutePath, path.basename(absolutePath), { dotfiles: 'allow' }, done);
       }
+    });
+  });
 
-      return services.piAuthService.logout(provider);
-    }),
-  );
-
-  app.get(
-    '/api/workspaces/browse',
-    route(async (request) => {
-      const currentPath = getQueryString(request, 'path', '.');
-      return {
-        currentPath,
-        entries: await services.workspaceService.browse(currentPath),
-        currentRepo: services.workspaceService.getCurrentRepo(),
-      };
-    }),
-  );
-
-  app.post(
-    '/api/workspaces/select',
-    route(async (request) => {
-      const repo = await services.workspaceService.selectRepo(getBodyString(request, 'path'));
-      await services.activateRepo?.(repo);
-      return { repo };
-    }),
-  );
-
-  app.post(
-    '/api/workspaces/clone',
-    route(async (request) => {
-      const body = getBodyObject<WorkspaceCloneRequest>(request);
-      const remoteUrl = typeof body.remoteUrl === 'string' ? body.remoteUrl.trim() : '';
-      const destinationPath =
-        typeof body.destinationPath === 'string' ? body.destinationPath.trim() : undefined;
-
-      if (!remoteUrl) {
-        throw new HttpError(400, 'bad_request', 'Remote URL is required.', { retriable: false });
+  app.put('/api/files/raw', async (request, response) => {
+    const filePath = entryPath(String(request.query.path ?? ''));
+    if (Number(request.headers['content-length']) > MAX_FILE_BYTES) {
+      response.setHeader('Connection', 'close');
+      throw new HttpError(413, 'payload_too_large', 'File size exceeds 50MB limit.');
+    }
+    try {
+      await fileService.writeStream(repo(), filePath, request);
+    } catch (error) {
+      if (isHttpError(error) && error.statusCode === 413) {
+        response.setHeader('Connection', 'close');
       }
+      if (request.aborted) throw new HttpError(400, 'bad_request', 'Upload aborted.');
+      throw error;
+    }
+    response.json({ ok: true, path: filePath });
+  });
 
-      try {
-        const repo = await services.workspaceService.cloneRepo(
-          remoteUrl,
-          destinationPath && destinationPath.length > 0 ? destinationPath : undefined,
-        );
-        await services.activateRepo?.(repo);
-        return { ok: true, repo } satisfies WorkspaceCloneResult;
-      } catch (error) {
-        if (isCloneDestinationConflict(error)) {
-          throw new HttpError(409, 'conflict', 'Destination path already exists.', {
-            retriable: false,
-          });
-        }
+  on('GET /api/git/diff', async () => {
+    const [files, sync] = await Promise.all([
+      gitService.getDiff(repo()),
+      gitService.getRemoteSyncStatus(repo()),
+    ]);
+    return { files, sync };
+  });
+  on('POST /api/git/commit', async ({ message }) => ({
+    commitSha: await gitService.commit(repo(), message),
+  }));
+  on('POST /api/git/pull', async () => ({ summary: await gitService.pull(repo()) }));
+  on('POST /api/git/push', async () => ({ summary: await gitService.push(repo()) }));
+  on('GET /api/git/branches', async () => {
+    const [branches, current] = await Promise.all([
+      gitService.getBranches(repo()),
+      gitService.getCurrentBranch(repo()),
+    ]);
+    return { branches, current };
+  });
+  on('POST /api/git/branch/switch', async ({ name }) => {
+    await gitService.switchBranch(repo(), name);
+  });
+  on('POST /api/git/branch/create', async ({ name }) => {
+    await gitService.createBranch(repo(), name);
+  });
+  on('POST /api/git/hunk', async ({ diff, action }) => {
+    await gitService.applyHunk(repo(), diff, action);
+  });
+  on('POST /api/git/stage-all', async () => {
+    await gitService.stageAll(repo());
+  });
+  on('POST /api/git/unstage-all', async () => {
+    await gitService.unstageAll(repo());
+  });
 
-        throw error;
-      }
-    }),
-  );
-
-  app.use('/api/files', createFileRouter(services.fileService, repoRoute));
-
-  app.get(
-    '/api/git/diff',
-    repoRoute(async (repo) => {
-      const [files, sync] = await Promise.all([
-        services.gitService.getDiff(repo),
-        services.gitService.getRemoteSyncStatus(repo),
-      ]);
-      return { files, sync } satisfies GitDiffResponse;
-    }),
-  );
-
-  app.post(
-    '/api/git/commit',
-    repoRoute(async (repo, request) => {
-      const commitSha = await services.gitService.commit(repo, getBodyString(request, 'message'));
-      return { commitSha };
-    }),
-  );
-
-  app.post(
-    '/api/git/pull',
-    repoRoute(
-      async (repo) =>
-        ({
-          summary: await services.gitService.pull(repo),
-        }) satisfies GitSyncResult,
-    ),
-  );
-
-  app.post(
-    '/api/git/push',
-    repoRoute(
-      async (repo) =>
-        ({
-          summary: await services.gitService.push(repo),
-        }) satisfies GitSyncResult,
-    ),
-  );
-
-  app.get(
-    '/api/git/branches',
-    repoRoute(async (repo) => {
-      const [branches, current] = await Promise.all([
-        services.gitService.getBranches(repo),
-        services.gitService.getCurrentBranch(repo),
-      ]);
-      return { branches, current } satisfies GitBranchesResponse;
-    }),
-  );
-
-  app.post(
-    '/api/git/branch/switch',
-    repoRoute((repo, request) =>
-      services.gitService.switchBranch(repo, getBodyString(request, 'name')),
-    ),
-  );
-
-  app.post(
-    '/api/git/branch/create',
-    repoRoute((repo, request) =>
-      services.gitService.createBranch(repo, getBodyString(request, 'name')),
-    ),
-  );
-
-  app.post(
-    '/api/git/hunk',
-    repoRoute((repo, request) => {
-      const action = getBodyString(request, 'action');
-      if (action !== 'stage' && action !== 'unstage' && action !== 'revert') {
-        throw new HttpError(400, 'bad_request', 'Action must be stage, unstage, or revert.');
-      }
-      return services.gitService.applyHunk(repo, getBodyString(request, 'diff'), action);
-    }),
-  );
-
-  app.post(
-    '/api/git/stage-all',
-    repoRoute((repo) => services.gitService.stageAll(repo)),
-  );
-
-  app.post(
-    '/api/git/unstage-all',
-    repoRoute((repo) => services.gitService.unstageAll(repo)),
-  );
-
-  app.get(
-    '/api/logs',
-    route((request) => {
-      const query = parseLogQuery(request);
-      return services.logService.queryLogs(query) satisfies BackendLogQueryResponse;
-    }),
-  );
-
-  app.delete(
-    '/api/logs',
-    route(async (_request, response) => {
-      await services.logService.clear();
-      response.status(204).end();
-    }),
-  );
+  on('GET /api/logs', (query) => logService.queryLogs(query));
+  on('DELETE /api/logs', async (_input, _request, response) => {
+    await logService.clear();
+    response.status(204).end();
+  });
 
   app.get('/api/logs/stream', (request, response) => {
-    const query = parseLogQuery(request);
-
+    const query = parseRouteInput('GET /api/logs', request);
     openEventStream(response, services.shutdownSignal);
-    response.write('retry: 3000\n\n');
-
     const writeEvent = (event: string, payload: unknown) => {
-      response.write(`event: ${event}\n`);
-      response.write(`data: ${JSON.stringify(payload)}\n\n`);
+      response.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
     };
-
+    response.write('retry: 3000\n\n');
     writeEvent('ready', { ok: true });
 
-    const unsubscribe = services.logService.subscribe((entry) => {
-      writeEvent('log', entry);
-    }, query);
+    const unsubscribe = logService.subscribe((entry) => writeEvent('log', entry), query);
     response.on('close', unsubscribe);
   });
 
+  // Outside the API table: Wear OS reads both shapes from this one route.
   app.get('/api/agent/state', (request, response) => {
-    if (request.query.minimal === 'true') {
-      response.json(services.piAgentService.getMinimalSnapshot());
-      return;
-    }
-
-    response.json(services.piAgentService.getSnapshot());
+    response.json(
+      request.query.minimal === 'true'
+        ? piAgentService.getMinimalSnapshot()
+        : piAgentService.getSnapshot(),
+    );
   });
-
-  app.get(
-    '/api/agent/command-state',
-    route(() => services.piAgentService.getCommandState()),
-  );
-
-  app.post(
-    '/api/agent/command',
-    route((request) =>
-      services.piAgentService.executeCommand(getBodyObject<AgentCommandRequest>(request)),
-    ),
-  );
-
-  app.post('/api/agent/prompt', async (request, response) => {
-    await services.piAgentService.prompt(getBodyString(request, 'prompt'));
-    response.status(202).json({ accepted: true });
+  on('GET /api/agent/command-state', () => piAgentService.getCommandState());
+  on('POST /api/agent/command', (command) => piAgentService.executeCommand(command));
+  on('POST /api/agent/prompt', async ({ prompt }, _request, response) => {
+    await piAgentService.prompt(prompt);
+    response.status(202);
+    return { accepted: true };
   });
-
-  app.post(
-    '/api/agent/abort',
-    route(() => services.piAgentService.abort()),
-  );
-
-  app.post(
-    '/api/agent/new-session',
-    route(() => services.piAgentService.startNewSession()),
-  );
+  on('POST /api/agent/abort', async () => {
+    await piAgentService.abort();
+  });
+  // Wear OS expects `{ ok: true }` here rather than the command response.
+  on('POST /api/agent/new-session', async () => {
+    await piAgentService.executeCommand({ command: 'new-session' });
+  });
 
   const publicDir = path.resolve(process.cwd(), 'dist/public');
   const indexFile = path.join(publicDir, 'index.html');
 
-  if (services.config.nodeEnv === 'production' && existsSync(indexFile)) {
+  if (config.nodeEnv === 'production' && existsSync(indexFile)) {
     app.use(express.static(publicDir));
     app.get(/^(?!\/api).*/, (_request, response) => {
       response.sendFile(indexFile);
     });
-  } else if (services.config.nodeEnv === 'development') {
+  } else if (config.nodeEnv === 'development') {
     app.get(/^(?!\/api|\/ws).*/, (request, response) => {
-      const host = request.hostname;
-      response.redirect(307, `http://${host}:5173${request.originalUrl}`);
+      response.redirect(307, `http://${request.hostname}:5173${request.originalUrl}`);
     });
   }
 
-  app.use((error: unknown, _request: Request, response: Response, _next: NextFunction) => {
-    const { statusCode, payload } = toApiError(error, getRequestId(response));
+  app.use((error: unknown, request: Request, response: Response, _next: NextFunction) => {
+    const { statusCode, payload } = toApiError(toHttpError(error, request), response);
 
-    services.logService.error('Request failed.', {
+    logService.error('Request failed.', {
       source: 'http',
       event: 'request_failed',
       requestId: payload.error.requestId,
@@ -587,7 +385,10 @@ export function createApp(services: AppServices) {
         code: payload.error.code,
         statusCode,
         message: payload.error.message,
-        error: serializeError(error),
+        error:
+          error instanceof Error
+            ? { name: error.name, message: error.message, stack: error.stack }
+            : { value: String(error) },
       },
     });
 
@@ -595,156 +396,6 @@ export function createApp(services: AppServices) {
   });
 
   return app;
-}
-
-function createFileRouter(
-  fileService: FileService,
-  repoRoute: <T>(
-    fn: (repo: SelectedRepo, request: Request, response: Response) => Promise<T> | T,
-  ) => express.RequestHandler,
-) {
-  const router = express.Router();
-
-  router.get(
-    '/browse',
-    repoRoute(async (repo, request) => {
-      const currentPath = getQueryString(request, 'path', '.');
-      return { currentPath, entries: await fileService.browse(repo, currentPath) };
-    }),
-  );
-
-  router.get(
-    '/content',
-    repoRoute((repo, request) => fileService.readFile(repo, getQueryString(request, 'path'))),
-  );
-
-  router.post(
-    '/write',
-    repoRoute(async (repo, request) => {
-      await fileService.writeFile(
-        repo,
-        getEntryPath(getBodyString(request, 'path')),
-        getBodyString(request, 'content'),
-      );
-    }),
-  );
-
-  router.post(
-    '/create',
-    repoRoute(async (repo, request) => {
-      const filePath = getEntryPath(getBodyString(request, 'path'));
-      const content = typeof request.body?.content === 'string' ? request.body.content : '';
-      await fileService.createFile(repo, filePath, content);
-      return { ok: true, path: filePath } satisfies FileCreateResult;
-    }),
-  );
-
-  router.post(
-    '/create-directory',
-    repoRoute(async (repo, request) => {
-      const directoryPath = getEntryPath(getBodyString(request, 'path'));
-      await fileService.createDirectory(repo, directoryPath);
-      return { ok: true, path: directoryPath } satisfies FileCreateDirectoryResult;
-    }),
-  );
-
-  router.post(
-    '/duplicate',
-    repoRoute(async (repo, request) => {
-      const sourcePath = getEntryPath(getBodyString(request, 'sourcePath'));
-      const targetPath = getEntryPath(getBodyString(request, 'targetPath'));
-      await fileService.duplicateFile(repo, sourcePath, targetPath);
-      return { ok: true, path: targetPath } satisfies FileDuplicateResult;
-    }),
-  );
-
-  router.post(
-    ['/move', '/rename'],
-    repoRoute(async (repo, request) => {
-      const fromPath = getEntryPath(getBodyString(request, 'fromPath'));
-      const toPath = getEntryPath(getBodyString(request, 'toPath'));
-      await fileService.movePath(repo, fromPath, toPath);
-      return { ok: true, fromPath, toPath } satisfies FileMoveResult;
-    }),
-  );
-
-  router.post(
-    '/delete',
-    repoRoute(async (repo, request) => {
-      const filePath = getEntryPath(getBodyString(request, 'path'));
-      await fileService.deletePath(repo, filePath);
-      return { ok: true, path: filePath } satisfies FileDeleteResult;
-    }),
-  );
-
-  router.get(
-    '/raw',
-    repoRoute(async (repo, request, response) => {
-      const filePath = getEntryPath(getQueryString(request, 'path'));
-      const absolutePath = resolveWithin(repo.absolutePath, filePath);
-      const download =
-        request.query.download === '1' ||
-        !/\.(png|jpe?g|gif|webp|bmp|avif|ico|tiff?)$/i.test(filePath);
-      response.setHeader('X-Content-Type-Options', 'nosniff');
-      response.setHeader('Content-Security-Policy', 'sandbox');
-      await new Promise<void>((resolve, reject) => {
-        if (download) {
-          response.download(
-            absolutePath,
-            path.basename(absolutePath),
-            { dotfiles: 'allow' },
-            (err) => {
-              if (err) reject(err);
-              else resolve();
-            },
-          );
-        } else {
-          response.sendFile(absolutePath, { dotfiles: 'allow' }, (err) => {
-            if (err) reject(err);
-            else resolve();
-          });
-        }
-      });
-    }),
-  );
-
-  router.put(
-    '/raw',
-    repoRoute(async (repo, request, response) => {
-      const filePath = getEntryPath(getQueryString(request, 'path'));
-      if (Number(request.headers['content-length']) > MAX_FILE_BYTES) {
-        response.setHeader('Connection', 'close');
-        throw new HttpError(413, 'payload_too_large', 'File size exceeds 50MB limit.');
-      }
-      try {
-        await fileService.writeStream(repo, filePath, request);
-      } catch (error) {
-        if (isHttpError(error) && error.statusCode === 413) {
-          response.setHeader('Connection', 'close');
-        }
-        if (request.aborted) throw new HttpError(400, 'bad_request', 'Upload aborted.');
-        throw error;
-      }
-      return { ok: true, path: filePath };
-    }),
-  );
-
-  router.use((error: unknown, _request: Request, _response: Response, next: NextFunction) => {
-    const code = (error as NodeJS.ErrnoException | null)?.code;
-    const status =
-      (error as { status?: number; statusCode?: number } | null)?.status ??
-      (error as { status?: number; statusCode?: number } | null)?.statusCode;
-
-    if (code === 'EEXIST') {
-      next(new HttpError(409, 'conflict', 'Target path already exists.', { retriable: false }));
-    } else if (code === 'ENOENT' || status === 404) {
-      next(new HttpError(404, 'not_found', 'Path does not exist.', { retriable: false }));
-    } else {
-      next(error);
-    }
-  });
-
-  return router;
 }
 
 function openEventStream(
@@ -772,227 +423,81 @@ function openEventStream(
   });
 }
 
-function requireAuth(services: AppServices) {
-  return (request: Request, response: Response, next: NextFunction) => {
-    const token = request.cookies?.[services.config.sessionCookieName];
-
-    if (!services.authService.isValid(token)) {
-      sendApiError(
-        response,
-        new HttpError(401, 'unauthorized', 'Unauthorized.', { retriable: false }),
-      );
-      return;
-    }
-
-    next();
-  };
-}
-
-function getQueryString(request: Request, key: string, fallback?: string) {
-  const candidate = request.query[key];
-  if (typeof candidate === 'string' && candidate.length > 0) {
-    return candidate;
-  }
-
-  if (fallback !== undefined) {
-    return fallback;
-  }
-
-  throw new HttpError(400, 'bad_request', `Missing query parameter: ${key}`, { retriable: false });
-}
-
-function getOptionalQueryString(request: Request, key: string) {
-  const candidate = request.query[key];
-  return typeof candidate === 'string' && candidate.length > 0 ? candidate : undefined;
-}
-
-function getBodyString(request: Request, key: string) {
-  const candidate = request.body?.[key];
-
-  if (typeof candidate !== 'string') {
-    throw new HttpError(400, 'bad_request', `Missing request body field: ${key}`, {
-      retriable: false,
-    });
-  }
-
-  return candidate;
-}
-
-function getBodyObject<T>(request: Request) {
-  if (!request.body || typeof request.body !== 'object') {
-    throw new HttpError(400, 'bad_request', 'Missing request body.', { retriable: false });
-  }
-
-  return request.body as T;
-}
-
 // path.posix.normalize also catches "foo/.." so no mutating file route can target the repository root.
-function getEntryPath(value: string) {
+function entryPath(value: string) {
   const trimmed = value.trim();
 
   if (trimmed.length === 0 || path.posix.normalize(trimmed) === '.') {
-    throw new HttpError(400, 'bad_request', 'A path inside the repository is required.', {
-      retriable: false,
-    });
+    throw new HttpError(400, 'bad_request', 'A path inside the repository is required.');
   }
 
   return trimmed;
 }
 
-function isCloneDestinationConflict(error: unknown) {
-  if (!(error instanceof Error)) {
-    return false;
+/** Maps service and runtime errors to their HTTP meaning in one place. */
+function toHttpError(error: unknown, request: Request): HttpError {
+  if (isHttpError(error)) {
+    return error;
   }
 
-  const message = error.message.toLowerCase();
-  return message.includes('destination path already exists') || message.includes('already exists');
-}
-
-function parseLogQuery(request: Request): BackendLogQuery {
-  const query: BackendLogQuery = {};
-  const limitRaw = getOptionalQueryString(request, 'limit');
-  const beforeSeqRaw = getOptionalQueryString(request, 'beforeSeq');
-  const levelRaw = getOptionalQueryString(request, 'level');
-  const sourceRaw = getOptionalQueryString(request, 'source');
-  const searchRaw = getOptionalQueryString(request, 'search');
-
-  if (limitRaw !== undefined) {
-    const value = Number.parseInt(limitRaw, 10);
-
-    if (!Number.isFinite(value) || value <= 0) {
-      throw new HttpError(
-        400,
-        'bad_request',
-        "Query parameter 'limit' must be a positive integer.",
-        { retriable: false },
-      );
+  if (error instanceof PiAuthServiceError) {
+    switch (error.code) {
+      case 'login_not_found':
+        return new HttpError(404, 'not_found', error.message);
+      case 'login_conflict':
+        return new HttpError(409, 'validation_error', error.message);
+      case 'invalid_response':
+        return new HttpError(400, 'bad_request', error.message);
+      default:
+        return new HttpError(400, 'validation_error', error.message);
     }
-
-    query.limit = value;
   }
 
-  if (beforeSeqRaw !== undefined) {
-    const value = Number.parseInt(beforeSeqRaw, 10);
+  if (error instanceof SyntaxError && 'body' in error) {
+    return new HttpError(400, 'validation_error', 'Malformed JSON request body.');
+  }
 
-    if (!Number.isFinite(value) || value <= 0) {
-      throw new HttpError(
-        400,
-        'bad_request',
-        "Query parameter 'beforeSeq' must be a positive integer.",
-        { retriable: false },
-      );
+  if (request.path.startsWith('/api/files/')) {
+    const { code, status, statusCode } = (error ?? {}) as {
+      code?: string;
+      status?: number;
+      statusCode?: number;
+    };
+    if (code === 'EEXIST') {
+      return new HttpError(409, 'conflict', 'Target path already exists.');
     }
-
-    query.beforeSeq = value;
-  }
-
-  if (levelRaw !== undefined) {
-    if (!isBackendLogLevel(levelRaw)) {
-      throw new HttpError(400, 'bad_request', "Query parameter 'level' is invalid.", {
-        retriable: false,
-      });
+    if (code === 'ENOENT' || (status ?? statusCode) === 404) {
+      return new HttpError(404, 'not_found', 'Path does not exist.');
     }
-
-    query.level = levelRaw;
   }
 
-  if (sourceRaw !== undefined) {
-    query.source = sourceRaw;
-  }
-
-  if (searchRaw !== undefined) {
-    query.search = searchRaw;
-  }
-
-  return query;
+  return new HttpError(
+    500,
+    'internal_error',
+    error instanceof Error ? error.message : 'Unexpected server error.',
+  );
 }
 
 function sendApiError(response: Response, error: HttpError) {
-  const { statusCode, payload } = toApiError(error, getRequestId(response));
+  const { statusCode, payload } = toApiError(error, response);
   response.status(statusCode).json(payload);
 }
 
 function toApiError(
-  error: unknown,
-  requestId: string,
+  error: HttpError,
+  response: Response,
 ): { statusCode: number; payload: ApiErrorResponse } {
-  if (isHttpError(error)) {
-    return {
-      statusCode: error.statusCode,
-      payload: {
-        ok: false,
-        error: {
-          code: error.code,
-          message: error.message,
-          requestId,
-          retriable: error.retriable,
-          details: error.details,
-        },
-      },
-    };
-  }
-
-  if (error instanceof SyntaxError && 'body' in error) {
-    return {
-      statusCode: 400,
-      payload: {
-        ok: false,
-        error: {
-          code: 'validation_error',
-          message: 'Malformed JSON request body.',
-          requestId,
-          retriable: false,
-        },
-      },
-    };
-  }
-
-  const message = error instanceof Error ? error.message : 'Unexpected server error.';
-
   return {
-    statusCode: 500,
+    statusCode: error.statusCode,
     payload: {
       ok: false,
       error: {
-        code: 'internal_error',
-        message,
-        requestId,
-        retriable: true,
+        code: error.code,
+        message: error.message,
+        requestId: String(response.locals.requestId ?? randomUUID()),
+        retriable: error.retriable,
+        details: error.details,
       },
     },
   };
-}
-
-function getRequestId(response: Response) {
-  const locals = response.locals as Record<string, unknown>;
-  const requestId = locals.requestId;
-
-  if (typeof requestId === 'string' && requestId.length > 0) {
-    return requestId;
-  }
-
-  const generated = randomUUID();
-  locals.requestId = generated;
-  return generated;
-}
-
-function setRequestId(response: Response, requestId: string) {
-  const locals = response.locals as Record<string, unknown>;
-  locals.requestId = requestId;
-}
-
-function isBackendLogLevel(value: string): value is BackendLogLevel {
-  return value === 'debug' || value === 'info' || value === 'warn' || value === 'error';
-}
-
-function serializeError(error: unknown) {
-  if (error instanceof Error) {
-    return {
-      name: error.name,
-      message: error.message,
-      stack: error.stack,
-    };
-  }
-
-  return { value: String(error) };
 }

@@ -11,11 +11,6 @@ export type SelectedRepo = {
   absolutePath: string;
 };
 
-export type WorkspaceCloneRequest = {
-  remoteUrl: string;
-  destinationPath?: string;
-};
-
 export type WorkspaceCloneResult = {
   ok: true;
   repo: SelectedRepo;
@@ -50,28 +45,8 @@ export type PiAuthLoginState = {
   prompt?: PiAuthLoginPrompt;
 };
 
-export type PiAuthOAuthStartRequest = {
-  provider: string;
-  method?: 'device_code' | 'browser';
-};
-
-export type PiAuthOAuthResponseRequest = {
-  id: string;
-  promptId: string;
-  answer: string;
-};
-
 export type PiAuthStatusResponse = {
   providers: PiAuthProviderState[];
-};
-
-export type PiAuthLoginTokenRequest = {
-  provider: string;
-  token: string;
-};
-
-export type PiAuthLogoutRequest = {
-  provider: string;
 };
 
 export type FileEntry = {
@@ -137,11 +112,6 @@ export type GitCommitResult = {
 };
 
 export type GitHunkAction = 'stage' | 'unstage' | 'revert';
-
-export type GitHunkActionRequest = {
-  diff: string;
-  action: GitHunkAction;
-};
 
 export type GitRemoteSyncStatus = {
   ahead: number;
@@ -405,72 +375,6 @@ export type AgentCommandState = {
   forkEntries: AgentForkEntry[];
 };
 
-export type AgentCommandRequest =
-  | {
-      command: 'set-model';
-      provider: string;
-      modelId: string;
-    }
-  | {
-      command: 'set-thinking';
-      level: AgentThinkingLevel;
-    }
-  | {
-      command: 'set-auto-compact';
-      enabled: boolean;
-    }
-  | {
-      command: 'set-steering-mode';
-      mode: AgentQueueMode;
-    }
-  | {
-      command: 'set-follow-up-mode';
-      mode: AgentQueueMode;
-    }
-  | {
-      command: 'set-auto-retry';
-      enabled: boolean;
-    }
-  | {
-      command: 'abort-retry';
-    }
-  | {
-      command: 'compact';
-      customInstructions?: string;
-    }
-  | {
-      command: 'run-bash';
-      commandText: string;
-      excludeFromContext?: boolean;
-    }
-  | {
-      command: 'abort-bash';
-    }
-  | {
-      command: 'set-session-name';
-      name: string;
-    }
-  | {
-      command: 'export-session';
-      format: 'html' | 'jsonl';
-      outputPath?: string;
-    }
-  | {
-      command: 'new-session';
-    }
-  | {
-      command: 'resume-session';
-      sessionPath: string;
-    }
-  | {
-      command: 'navigate-tree';
-      entryId: string;
-    }
-  | {
-      command: 'fork-session';
-      entryId: string;
-    };
-
 export type AgentCommandResponse = {
   message: string | null;
   prompt: string | null;
@@ -483,18 +387,7 @@ export type WebsocketEnvelope =
     }
   | {
       type: 'agent_status';
-      payload: Pick<
-        AgentSnapshot,
-        | 'isStreaming'
-        | 'runtimePhase'
-        | 'pendingMessageCount'
-        | 'isCompacting'
-        | 'isRetrying'
-        | 'isBashRunning'
-        | 'lastError'
-        | 'repo'
-        | 'usage'
-      >;
+      payload: Omit<AgentSnapshot, 'messages'>;
     }
   | {
       type: 'chat_message_added';
@@ -516,12 +409,6 @@ export type WebsocketEnvelope =
       payload: {
         path: string;
         kind: 'add' | 'change' | 'unlink';
-      };
-    }
-  | {
-      type: 'repo_selected';
-      payload: {
-        repo: SelectedRepo;
       };
     }
   | {

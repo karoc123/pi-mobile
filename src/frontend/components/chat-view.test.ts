@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ChatMessage } from '../../shared/contracts.js';
+import { PromptDraft } from '../lib/prompt-draft.svelte.js';
 import ChatView from './ChatView.svelte';
 
 describe('ChatView', () => {
@@ -120,5 +121,26 @@ describe('ChatView', () => {
     await fireEvent.input(textarea, { target: { value: '/custom-a', selectionStart: 9 } });
     await fireEvent.keyDown(textarea, { key: 'Enter' });
     expect(textarea.value).toBe('/custom-a ');
+  });
+
+  it('shows, focuses and persists seeded text and clears the draft on submit', async () => {
+    const draft = new PromptDraft();
+    draft.useScope('repo');
+    const onsubmit = vi.fn();
+    render(ChatView, { draft, onsubmit });
+    const textarea = screen.getByPlaceholderText(
+      /Ask pi to change the active repository/,
+    ) as HTMLTextAreaElement;
+
+    draft.seed('/review ');
+    await vi.waitFor(() => expect(document.activeElement).toBe(textarea));
+    expect(textarea.value).toBe('/review ');
+    expect(textarea.selectionStart).toBe('/review '.length);
+    expect(window.sessionStorage.getItem('pi-mobile:prompt-draft:repo')).toBe('/review ');
+
+    await fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true });
+    expect(onsubmit).toHaveBeenCalledWith('/review');
+    expect(draft.text).toBe('');
+    expect(window.sessionStorage.getItem('pi-mobile:prompt-draft:repo')).toBeNull();
   });
 });
