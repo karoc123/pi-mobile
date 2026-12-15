@@ -235,9 +235,9 @@
       }}
     >
       {#each providers as entry (entry.provider)}
-        <option value={entry.provider}
-          >{entry.label}{entry.configured ? ' · configured' : ''}</option
-        >
+        <option value={entry.provider}>
+          {entry.label}{entry.configured ? ' · configured' : ''}
+        </option>
       {/each}
     </select>
 
@@ -266,8 +266,10 @@
             class="secondary-button"
             type="button"
             onclick={() => startLogin('browser')}
-            disabled={submitting}>Use browser sign-in instead</button
+            disabled={submitting}
           >
+            Use browser sign-in instead
+          </button>
           <p class="menu-copy">
             Device-code sign-in works on phones and remote servers. Enable it in your ChatGPT
             security settings if required.
@@ -296,8 +298,10 @@
             class="primary-button sign-in-link"
             href={login.url}
             target="_blank"
-            rel="noopener noreferrer">Open sign-in page</a
+            rel="noopener noreferrer"
           >
+            Open sign-in page
+          </a>
         {/if}
         {#if login.prompt}
           {#if provider === 'openai-codex' && login.prompt.type === 'manual_code'}
@@ -332,16 +336,23 @@
             class="primary-button"
             type="button"
             onclick={respond}
-            disabled={submitting || !answer.trim()}>Continue sign-in</button
+            disabled={submitting || !answer.trim()}
           >
+            Continue sign-in
+          </button>
         {/if}
         {#if signingIn}
           <p class="menu-copy">
             Waiting for confirmation. You can close this sheet and return to the running sign-in.
           </p>
-          <button class="secondary-button" type="button" onclick={cancelLogin} disabled={submitting}
-            >Cancel sign-in</button
+          <button
+            class="secondary-button"
+            type="button"
+            onclick={cancelLogin}
+            disabled={submitting}
           >
+            Cancel sign-in
+          </button>
         {/if}
         {#if connectionMessage}<p role="status">{connectionMessage}</p>{/if}
       </div>
@@ -362,15 +373,17 @@
     {/if}
 
     <div class="menu-insight-actions">
-      <button class="secondary-button" type="button" onclick={loadStatus} disabled={busy}
-        >Refresh</button
-      >
+      <button class="secondary-button" type="button" onclick={loadStatus} disabled={busy}>
+        Refresh
+      </button>
       <button
         class="secondary-button"
         type="button"
         onclick={handleLogout}
-        disabled={busy || !selected?.configured}>Logout provider</button
+        disabled={busy || !selected?.configured}
       >
+        Logout provider
+      </button>
       {#if selected?.supportsApiKey !== false}
         <button
           class="primary-button"

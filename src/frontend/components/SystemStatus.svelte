@@ -141,20 +141,26 @@
       class:ok={socketStatus === 'connected'}
       class:warn={socketStatus === 'connecting' || socketStatus === 'reconnecting'}
       class:error={socketStatus === 'offline'}
-      class="status-chip">{socketLabel}</span
+      class="status-chip"
     >
+      {socketLabel}
+    </span>
     <span
       class:ok={backendStatus === 'healthy'}
       class:warn={backendStatus === 'degraded' || backendStatus === 'unknown'}
       class:error={backendStatus === 'unreachable'}
-      class="status-chip">{backendLabel}</span
+      class="status-chip"
     >
+      {backendLabel}
+    </span>
     <span
       class:ok={resourcesAccessible && !resourcePending}
       class:warn={resourcePending}
       class:error={!resourcePending && !resourcesAccessible}
-      class="status-chip">{resourceLabel}</span
+      class="status-chip"
     >
+      {resourceLabel}
+    </span>
   </div>
 
   {#if resourceFailures.length > 0}

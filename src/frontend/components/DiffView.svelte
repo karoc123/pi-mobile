@@ -245,9 +245,9 @@
       <h2>Review (Sync: {syncHeadline})</h2>
     </div>
     <div class="header-actions">
-      <span class="status-pill"
-        >{files.length} file{files.length === 1 ? '' : 's'} · staged {stagedHunkCount}</span
-      >
+      <span class="status-pill">
+        {files.length} file{files.length === 1 ? '' : 's'} · staged {stagedHunkCount}
+      </span>
       <div class="diff-actions" bind:this={actionsElement}>
         <button
           class="primary-button"

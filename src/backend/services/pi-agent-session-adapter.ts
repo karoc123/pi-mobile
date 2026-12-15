@@ -96,7 +96,11 @@ export class PiAgentSessionAdapter {
     options: SessionOpenOptions = { useConfiguredDefaults: false },
   ) {
     return this.serialize(() =>
-      this.openSessionManager(repo, SessionManager.open(sessionPath), options),
+      this.openSessionManager(
+        repo,
+        SessionManager.open(sessionPath, path.dirname(sessionPath)),
+        options,
+      ),
     );
   }
 

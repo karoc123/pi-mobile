@@ -225,13 +225,9 @@
                           <span>{formatModelUsage(model)}</span>
                         {/if}
                       </div>
-                      <span class="command-meta"
-                        >{model.isCurrent
-                          ? 'Current'
-                          : model.usingSubscription
-                            ? 'OAuth'
-                            : 'Ready'}</span
-                      >
+                      <span class="command-meta">
+                        {model.isCurrent ? 'Current' : model.usingSubscription ? 'OAuth' : 'Ready'}
+                      </span>
                     </button>
                   {/each}
                 {/if}
@@ -380,11 +376,11 @@
                       <strong>{sessionEntry.name ?? sessionEntry.preview}</strong>
                       <span>{sessionEntry.path}</span>
                     </div>
-                    <span class="command-meta"
-                      >{sessionEntry.isCurrent
+                    <span class="command-meta">
+                      {sessionEntry.isCurrent
                         ? 'Current'
-                        : formatTimestamp(sessionEntry.modifiedAt)}</span
-                    >
+                        : formatTimestamp(sessionEntry.modifiedAt)}
+                    </span>
                   </button>
                 {/each}
               {/if}

@@ -110,6 +110,26 @@ describe('Agent lifecycle regressions', () => {
     await service.executeCommand({ command: 'resume-session', sessionPath });
     expect(service.getSnapshot().interactivePrompt).toBeNull();
   });
+  it('stores a fork of a resumed session alongside the original', async () => {
+    await service.prompt('single word first');
+    await settle();
+    await service.prompt('single word second');
+    await settle();
+
+    const adapter = internals().sessionAdapter;
+    const sessionPath = adapter.getSession()!.sessionFile!;
+    const sessionDir = path.dirname(sessionPath);
+
+    await service.executeCommand({ command: 'resume-session', sessionPath });
+    const resumed = adapter.getSession()!;
+    expect(resumed.sessionManager.getCustomSessionDir()).toBe(sessionDir);
+
+    const [{ entryId }] = resumed.getUserMessagesForForking().slice(-1);
+    await service.executeCommand({ command: 'fork-session', entryId });
+    const forkPath = adapter.getSession()!.sessionFile!;
+    expect(forkPath).not.toBe(sessionPath);
+    expect(path.dirname(forkPath)).toBe(sessionDir);
+  });
   it('serializes concurrent repository selection and session creation', async () => {
     await Promise.all([service.selectRepo(repo('b')), service.selectRepo(repo('a'))]);
     expect(service.getSnapshot().repo).toEqual(repo('a'));
