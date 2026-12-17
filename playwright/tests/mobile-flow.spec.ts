@@ -115,7 +115,6 @@ test('mobile browser flow covers file actions, hunk staging, and commit', async 
   await expect(notice).toContainText('File deleted.');
 
   await page.getByRole('button', { name: '↑' }).click();
-  await page.getByRole('button', { name: 'Expand' }).click();
   await page.getByRole('button', { name: /notes\.txt/ }).click();
   await page.locator('.cm-content').click();
   await page.keyboard.press('Control+A');

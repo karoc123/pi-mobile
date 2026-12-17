@@ -168,7 +168,7 @@
   }
 </script>
 
-<main class="app-shell">
+<main class="app-shell" class:immersive={view === 'editor' && currentRepo !== null}>
   <div class="app-chrome-actions">
     <button
       class="status-trigger"
@@ -365,6 +365,28 @@
 
   .hero-card h2 {
     margin: 0.25rem 0;
+  }
+
+  /* The editor runs edge to edge on phones; it lays out its own inner spacing. */
+  @media (max-width: 859px) {
+    .app-shell.immersive {
+      padding: 0 0 7.5rem;
+      gap: 0;
+    }
+
+    .app-shell.immersive .app-chrome-actions {
+      top: 0.35rem;
+      right: 0.5rem;
+    }
+
+    .app-shell.immersive > :global(.notice),
+    .app-shell.immersive > :global(.system-status) {
+      margin: 0.35rem 0.5rem;
+    }
+
+    .app-shell.immersive > :global(.notice) {
+      margin-right: 7.75rem;
+    }
   }
 
   @media (min-width: 860px) {

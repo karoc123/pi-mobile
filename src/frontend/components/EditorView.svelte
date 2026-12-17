@@ -2,6 +2,7 @@
   import { untrack, type Component } from 'svelte';
 
   import { api, run, type RunOptions } from '../lib/api.js';
+  import { editorPrefs, type EditorFontSize } from '../lib/editor-prefs.svelte.js';
   import { editorState } from '../lib/editor-state.svelte.js';
   import {
     FILE_ACTIONS,
@@ -12,6 +13,7 @@
   import { fileName, parentPath } from '../lib/paths.js';
   import { toast } from '../lib/toast.svelte.js';
   import type { WorkspaceChange } from '../lib/workspace-change.js';
+  import ChoiceGroup from './ChoiceGroup.svelte';
   import Sheet from './Sheet.svelte';
 
   interface Props {
@@ -44,10 +46,27 @@
     value?: string;
     filePath?: string;
     readOnly?: boolean;
+    lineNumbers?: boolean;
+    fontSizePx?: number;
     onchange?: (value: string) => void;
   }> | null>(null);
   let codeEditorPromise = $state<Promise<void> | null>(null);
   let codeEditorError = $state('');
+
+  const LINE_NUMBER_OPTIONS = [
+    { value: true, label: 'Line numbers' },
+    { value: false, label: 'No line numbers' },
+  ];
+  const FONT_SIZE_OPTIONS: Array<{ value: EditorFontSize; label: string }> = [
+    { value: 'small', label: 'Small' },
+    { value: 'medium', label: 'Medium' },
+    { value: 'large', label: 'Large' },
+  ];
+
+  /** On narrow screens an open file takes the whole view; the browser returns via "Files". */
+  const browserHidden = $derived(
+    canCollapseBrowser && browserCollapsed && editorState.selectedFilePath !== '',
+  );
 
   const action = $derived(actionMode ? FILE_ACTIONS[actionMode] : null);
   const actionContext = $derived({
@@ -233,11 +252,28 @@
 </script>
 
 <section class="view-shell editor-view">
-  <div class="section-header">
-    <div>
-      <p class="eyebrow">Touch editor</p>
-      <h2>{editorState.selectedFilePath || 'Select a file'}</h2>
-    </div>
+  <div class="editor-bar">
+    {#if canCollapseBrowser && editorState.selectedFilePath}
+      <button
+        class="ghost-button compact"
+        type="button"
+        onclick={() => (browserCollapsed = !browserCollapsed)}
+        aria-expanded={!browserCollapsed}
+      >
+        Files
+      </button>
+    {/if}
+    <h2 class="editor-bar-title" title={editorState.selectedFilePath}>
+      {editorState.selectedFilePath ? fileName(editorState.selectedFilePath) : 'Select a file'}
+    </h2>
+    <button
+      class="secondary-button compact"
+      type="button"
+      onclick={openActions}
+      aria-expanded={actionsOpen}
+    >
+      Actions
+    </button>
   </div>
 
   <Sheet
@@ -266,6 +302,23 @@
             Open a file to unlock download, duplicate, rename, move and delete actions.
           </p>
         {/if}
+        <div class="editor-display-options">
+          <p class="eyebrow">Display</p>
+          <ChoiceGroup
+            label="Line numbers"
+            options={LINE_NUMBER_OPTIONS}
+            value={editorPrefs.lineNumbers}
+            onchange={(value) => editorPrefs.setLineNumbers(value)}
+            columns={2}
+          />
+          <ChoiceGroup
+            label="Font size"
+            options={FONT_SIZE_OPTIONS}
+            value={editorPrefs.fontSize}
+            onchange={(value) => editorPrefs.setFontSize(value)}
+            columns={3}
+          />
+        </div>
       </div>
     {:else}
       <form class="editor-actions-form" onsubmit={submitAction}>
@@ -326,24 +379,14 @@
     {/if}
   </Sheet>
 
-  <div class="editor-layout" class:browser-collapsed={browserCollapsed && canCollapseBrowser}>
-    <aside class="file-browser card-panel" class:collapsed={browserCollapsed && canCollapseBrowser}>
-      <div class="browser-toolbar">
-        <strong>{editorState.currentPath === '.' ? 'Repo root' : editorState.currentPath}</strong>
-        <div class="browser-toolbar-actions">
-          {#if canCollapseBrowser}
-            <button
-              class="ghost-button browser-collapse-toggle"
-              type="button"
-              onclick={() => (browserCollapsed = !browserCollapsed)}
-              aria-expanded={!browserCollapsed}
-            >
-              {browserCollapsed ? 'Expand' : 'Collapse'}
-            </button>
-          {/if}
+  <div class="editor-layout">
+    {#if !browserHidden}
+      <aside class="file-browser card-panel">
+        <div class="browser-toolbar">
+          <strong>{editorState.currentPath === '.' ? 'Repo root' : editorState.currentPath}</strong>
           {#if editorState.currentPath !== '.'}
             <button
-              class="ghost-button"
+              class="ghost-button compact"
               type="button"
               onclick={() => editorState.browse(parentPath(editorState.currentPath))}
             >
@@ -351,37 +394,36 @@
             </button>
           {/if}
         </div>
-      </div>
 
-      {#if browserCollapsed && canCollapseBrowser}
-        <p class="empty-state small">Repo root is collapsed. Tap expand to browse files.</p>
-      {:else if editorState.loading}
-        <p class="empty-state small">Loading files...</p>
-      {:else if editorState.entries.length === 0}
-        <p class="empty-state small">No files in this directory.</p>
-      {:else}
-        <div class="browser-list">
-          {#each editorState.entries as entry (entry.relativePath)}
-            <button
-              class:selected={entry.kind === 'file' &&
-                entry.relativePath === editorState.selectedFilePath}
-              class="browser-entry"
-              type="button"
-              onclick={() => {
-                if (entry.kind === 'directory') {
-                  void editorState.browse(entry.relativePath);
-                } else {
-                  void editorState.openFile(entry.relativePath);
-                }
-              }}
-            >
-              <strong>{entry.name}</strong>
-              <span>{entry.kind === 'directory' ? 'Open folder' : entry.relativePath}</span>
-            </button>
-          {/each}
-        </div>
-      {/if}
-    </aside>
+        {#if editorState.loading}
+          <p class="empty-state small">Loading files...</p>
+        {:else if editorState.entries.length === 0}
+          <p class="empty-state small">No files in this directory.</p>
+        {:else}
+          <div class="browser-list">
+            {#each editorState.entries as entry (entry.relativePath)}
+              <button
+                class:selected={entry.kind === 'file' &&
+                  entry.relativePath === editorState.selectedFilePath}
+                class="browser-entry"
+                type="button"
+                onclick={() => {
+                  if (entry.kind === 'directory') {
+                    void editorState.browse(entry.relativePath);
+                  } else {
+                    browserCollapsed = canCollapseBrowser;
+                    void editorState.openFile(entry.relativePath);
+                  }
+                }}
+              >
+                <strong>{entry.name}</strong>
+                <span>{entry.kind === 'directory' ? 'Open folder' : entry.relativePath}</span>
+              </button>
+            {/each}
+          </div>
+        {/if}
+      </aside>
+    {/if}
 
     <div class="editor-panel card-panel">
       {#if editorState.selectedFilePath}
@@ -411,6 +453,8 @@
               <CodeEditorComponent
                 value={editorState.draftContent}
                 filePath={editorState.selectedFilePath}
+                lineNumbers={editorPrefs.lineNumbers}
+                fontSizePx={editorPrefs.fontSizePx}
                 onchange={(content: string) => editorState.updateDraft(content)}
               />
             {/key}
@@ -433,24 +477,13 @@
         </div>
       {/if}
 
-      <div class="editor-panel-footer">
-        <button
-          class="secondary-button"
-          type="button"
-          onclick={openActions}
-          aria-expanded={actionsOpen}
-        >
-          Actions
-        </button>
-        <button
-          class="primary-button"
-          type="button"
-          onclick={saveFile}
-          disabled={!editorState.selectedFilePath || !editorState.dirty || busy !== null}
-        >
-          {busy === 'save' ? 'Saving...' : editorState.dirty ? 'Save changes' : 'Saved'}
-        </button>
-      </div>
+      {#if editorState.dirty || busy === 'save'}
+        <div class="editor-save-bar">
+          <button class="primary-button" type="button" onclick={saveFile} disabled={busy !== null}>
+            {busy === 'save' ? 'Saving...' : 'Save changes'}
+          </button>
+        </div>
+      {/if}
     </div>
   </div>
 
@@ -464,18 +497,35 @@
 </section>
 
 <style>
+  .editor-view {
+    gap: 0.75rem;
+  }
+
+  .editor-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .editor-bar-title {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    font-size: 1rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .editor-layout {
     display: grid;
     gap: 1rem;
   }
 
-  .file-browser,
-  .editor-panel {
-    min-height: 18rem;
-  }
-
-  .file-browser.collapsed {
-    min-height: 0;
+  .file-browser {
+    display: grid;
+    gap: 0.75rem;
+    align-content: start;
   }
 
   .browser-toolbar {
@@ -483,13 +533,11 @@
     justify-content: space-between;
     gap: 0.75rem;
     align-items: center;
+    min-width: 0;
   }
 
-  .browser-toolbar-actions {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    flex-wrap: wrap;
+  .browser-toolbar strong {
+    overflow-wrap: anywhere;
   }
 
   .browser-list {
@@ -515,6 +563,7 @@
   .browser-entry span {
     color: var(--muted);
     font-size: 0.85rem;
+    overflow-wrap: anywhere;
   }
 
   .browser-entry.selected {
@@ -524,24 +573,30 @@
 
   .editor-panel {
     display: grid;
-    grid-template-rows: minmax(0, 1fr) auto;
     gap: 0.85rem;
+    align-content: start;
+    min-width: 0;
   }
 
-  .editor-panel-footer {
+  /* Sits above the bottom navigation so the nav never covers the save action. */
+  .editor-save-bar {
     position: sticky;
-    bottom: 0;
+    bottom: 5rem;
+    z-index: 19;
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.65rem;
-    padding-top: 0.65rem;
-    border-top: 1px solid var(--line);
-    background: color-mix(in srgb, var(--surface) 90%, transparent);
+    justify-content: flex-end;
   }
 
-  .editor-panel-footer .primary-button {
-    margin-left: auto;
+  .editor-save-bar .primary-button {
+    box-shadow: 0 0.25rem 0.9rem var(--overlay);
+  }
+
+  .editor-display-options {
+    display: grid;
+    gap: 0.5rem;
+    padding-top: 0.75rem;
+    margin-top: 0.25rem;
+    border-top: 1px solid var(--line);
   }
 
   .editor-action-menu {
@@ -588,13 +643,54 @@
   }
 
   @media (max-width: 859px) {
-    .editor-panel-footer {
-      flex-wrap: wrap;
+    .editor-view,
+    .editor-layout {
+      gap: 0;
     }
 
-    .editor-panel-footer .secondary-button,
-    .editor-panel-footer .primary-button {
-      flex: 1 1 9rem;
+    /* Right padding keeps the title and actions clear of the fixed status/menu buttons. */
+    .editor-bar {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      min-height: 2.95rem;
+      padding: 0.3rem 7.75rem 0.3rem 0.5rem;
+      background: var(--bg);
+      border-bottom: 1px solid var(--line);
+    }
+
+    .file-browser {
+      border-width: 0 0 1px;
+      border-radius: 0;
+      padding: 0.75rem;
+    }
+
+    .editor-panel {
+      border: none;
+      border-radius: 0;
+      padding: 0;
+      background: transparent;
+    }
+
+    .editor-panel :global(.empty-state-card) {
+      margin: 0.75rem;
+    }
+
+    .editor-image-preview {
+      border: none;
+      border-radius: 0;
+    }
+
+    .editor-save-bar {
+      position: fixed;
+      left: 0.5rem;
+      right: 0.5rem;
+      bottom: 3.75rem;
+    }
+
+    .editor-save-bar .primary-button {
+      flex: 1;
+      padding: 0.6rem 0.95rem;
     }
   }
 
@@ -603,17 +699,9 @@
       grid-template-columns: 20rem minmax(0, 1fr);
     }
 
-    .editor-layout.browser-collapsed {
-      grid-template-columns: 20rem minmax(0, 1fr);
-    }
-
-    .editor-layout.browser-collapsed .file-browser {
-      display: grid;
-      align-content: start;
-    }
-
-    .browser-collapse-toggle {
-      display: none;
+    .file-browser,
+    .editor-panel {
+      min-height: 18rem;
     }
   }
 </style>

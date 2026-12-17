@@ -9,13 +9,30 @@
     value?: string;
     filePath?: string;
     readOnly?: boolean;
+    lineNumbers?: boolean;
+    fontSizePx?: number;
     onchange?: (value: string) => void;
   }
 
-  const { value = '', filePath = '', readOnly = false, onchange = () => {} }: Props = $props();
+  const {
+    value = '',
+    filePath = '',
+    readOnly = false,
+    lineNumbers = true,
+    fontSizePx = 14,
+    onchange = () => {},
+  }: Props = $props();
 
   const languageCompartment = new Compartment();
   const editableCompartment = new Compartment();
+  const appearanceCompartment = new Compartment();
+
+  function appearance(showLineNumbers: boolean, sizePx: number) {
+    return EditorView.theme({
+      '&': { fontSize: `${sizePx}px` },
+      ...(showLineNumbers ? {} : { '.cm-gutters': { display: 'none' } }),
+    });
+  }
   let host = $state<HTMLDivElement>();
   let view = $state.raw<EditorView | null>(null);
 
@@ -31,6 +48,7 @@
           EditorView.lineWrapping,
           languageCompartment.of([]),
           editableCompartment.of(EditorView.editable.of(!readOnly)),
+          appearanceCompartment.of(appearance(lineNumbers, fontSizePx)),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) {
               onchange(update.state.doc.toString());
@@ -76,6 +94,12 @@
     view?.dispatch({ effects: editableCompartment.reconfigure(EditorView.editable.of(!readOnly)) });
   });
 
+  $effect(() => {
+    view?.dispatch({
+      effects: appearanceCompartment.reconfigure(appearance(lineNumbers, fontSizePx)),
+    });
+  });
+
   async function languageFor(pathValue: string) {
     if (pathValue.endsWith('.json')) {
       const { json } = await import('@codemirror/lang-json');
@@ -109,5 +133,13 @@
     border-radius: 0.5rem;
     overflow: hidden;
     border: 1px solid var(--line);
+  }
+
+  @media (max-width: 859px) {
+    .editor-host {
+      min-height: 70vh;
+      border: none;
+      border-radius: 0;
+    }
   }
 </style>
