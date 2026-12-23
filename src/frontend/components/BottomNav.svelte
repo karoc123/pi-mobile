@@ -22,7 +22,7 @@
   {#each items as item (item.value)}
     <button
       type="button"
-      class:selected={item.value === currentView}
+      class={{ selected: item.value === currentView }}
       {disabled}
       onclick={() => onnavigate?.(item.value)}
     >

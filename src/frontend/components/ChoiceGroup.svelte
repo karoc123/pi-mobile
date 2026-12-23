@@ -27,8 +27,7 @@
   {#each options as option (option.value)}
     <button
       type="button"
-      class="choice-item"
-      class:selected={option.value === value}
+      class={['choice-item', { selected: option.value === value }]}
       disabled={disabled || option.disabled}
       onclick={() => onchange(option.value)}
     >

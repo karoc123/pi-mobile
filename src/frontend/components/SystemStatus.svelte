@@ -138,26 +138,38 @@
   <p class="eyebrow">System status</p>
   <div class="system-status-grid">
     <span
-      class:ok={socketStatus === 'connected'}
-      class:warn={socketStatus === 'connecting' || socketStatus === 'reconnecting'}
-      class:error={socketStatus === 'offline'}
-      class="status-chip"
+      class={[
+        'status-chip',
+        {
+          ok: socketStatus === 'connected',
+          warn: socketStatus === 'connecting' || socketStatus === 'reconnecting',
+          error: socketStatus === 'offline',
+        },
+      ]}
     >
       {socketLabel}
     </span>
     <span
-      class:ok={backendStatus === 'healthy'}
-      class:warn={backendStatus === 'degraded' || backendStatus === 'unknown'}
-      class:error={backendStatus === 'unreachable'}
-      class="status-chip"
+      class={[
+        'status-chip',
+        {
+          ok: backendStatus === 'healthy',
+          warn: backendStatus === 'degraded' || backendStatus === 'unknown',
+          error: backendStatus === 'unreachable',
+        },
+      ]}
     >
       {backendLabel}
     </span>
     <span
-      class:ok={resourcesAccessible && !resourcePending}
-      class:warn={resourcePending}
-      class:error={!resourcePending && !resourcesAccessible}
-      class="status-chip"
+      class={[
+        'status-chip',
+        {
+          ok: resourcesAccessible && !resourcePending,
+          warn: resourcePending,
+          error: !resourcePending && !resourcesAccessible,
+        },
+      ]}
     >
       {resourceLabel}
     </span>

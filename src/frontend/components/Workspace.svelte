@@ -168,7 +168,7 @@
   }
 </script>
 
-<main class="app-shell" class:immersive={view === 'editor' && currentRepo !== null}>
+<main class={['app-shell', { immersive: view === 'editor' && currentRepo !== null }]}>
   <div class="app-chrome-actions">
     <button
       class="status-trigger"
@@ -197,9 +197,11 @@
 
   {#if bannerMessage}
     <div
-      class:success={bannerTone === 'success'}
-      class:error={bannerTone === 'error'}
-      class="notice floating"
+      class={[
+        'notice',
+        'floating',
+        { success: bannerTone === 'success', error: bannerTone === 'error' },
+      ]}
     >
       {bannerMessage}
     </div>

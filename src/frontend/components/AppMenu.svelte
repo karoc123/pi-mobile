@@ -63,16 +63,14 @@
     <p class="eyebrow">Theme</p>
     <div class="theme-toggle-group" role="group" aria-label="Theme switcher">
       <button
-        class:selected={theme === 'vscode-dark'}
-        class="theme-toggle"
+        class={['theme-toggle', { selected: theme === 'vscode-dark' }]}
         type="button"
         onclick={() => onsetTheme('vscode-dark')}
       >
         VS Code Dark
       </button>
       <button
-        class:selected={theme === 'vscode-light'}
-        class="theme-toggle"
+        class={['theme-toggle', { selected: theme === 'vscode-light' }]}
         type="button"
         onclick={() => onsetTheme('vscode-light')}
       >

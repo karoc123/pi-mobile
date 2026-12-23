@@ -111,8 +111,10 @@
         <div class="interactive-options">
           {#each question.options as option (option)}
             <button
-              class:selected={isSelected(question.id, option, question.multiple)}
-              class="option-chip"
+              class={[
+                'option-chip',
+                { selected: isSelected(question.id, option, question.multiple) },
+              ]}
               type="button"
               disabled={submitted}
               onclick={() => selectOption(question.id, option, question.multiple)}
@@ -126,8 +128,11 @@
 
           {#if question.allowFreeText}
             <button
-              class:selected={showFreeText[question.id]}
-              class="option-chip option-chip-freetext"
+              class={[
+                'option-chip',
+                'option-chip-freetext',
+                { selected: showFreeText[question.id] },
+              ]}
               type="button"
               disabled={submitted}
               onclick={() => toggleFreeText(question.id)}

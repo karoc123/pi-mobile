@@ -286,7 +286,7 @@
     {#if !action}
       <div class="editor-action-menu">
         {#each MODES as mode (mode)}
-          {@const entry = FILE_ACTIONS[mode]}
+          {const entry = $derived(FILE_ACTIONS[mode])}
           {#if !entry.needsFile || editorState.selectedFilePath}
             <button
               class={entry.danger ? 'danger-button' : 'secondary-button'}
@@ -403,9 +403,13 @@
           <div class="browser-list">
             {#each editorState.entries as entry (entry.relativePath)}
               <button
-                class:selected={entry.kind === 'file' &&
-                  entry.relativePath === editorState.selectedFilePath}
-                class="browser-entry"
+                class={[
+                  'browser-entry',
+                  {
+                    selected:
+                      entry.kind === 'file' && entry.relativePath === editorState.selectedFilePath,
+                  },
+                ]}
                 type="button"
                 onclick={() => {
                   if (entry.kind === 'directory') {

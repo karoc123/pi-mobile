@@ -345,8 +345,7 @@
       <div class="branch-list">
         {#each branches as branch (branch.name)}
           <button
-            class="branch-item"
-            class:current={branch.current}
+            class={['branch-item', { current: branch.current }]}
             type="button"
             disabled={branch.current || busy === 'switch-branch'}
             onclick={() => triggerSwitchBranch(branch.name)}
@@ -427,9 +426,7 @@
                   <div class="hunk-toolbar-main">
                     <code>{hunk.header}</code>
                     <span
-                      class:staged={hunk.staged}
-                      class:unstaged={!hunk.staged}
-                      class="hunk-stage-badge"
+                      class={['hunk-stage-badge', { staged: hunk.staged, unstaged: !hunk.staged }]}
                     >
                       {hunk.staged ? 'staged' : 'unstaged'}
                     </span>

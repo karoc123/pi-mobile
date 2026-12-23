@@ -280,7 +280,7 @@
 
     {#if login && login.provider === provider}
       <div class="login-progress" aria-live="polite">
-        <p class:notice={login.status !== 'pending'} class:error={login.status === 'failed'}>
+        <p class={{ notice: login.status !== 'pending', error: login.status === 'failed' }}>
           {login.message}
         </p>
         {#if login.userCode}

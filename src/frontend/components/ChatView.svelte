@@ -291,12 +291,7 @@
 
     {#each messages as message (message.id)}
       {#if !isSkippablePlaceholder(message)}
-        <article
-          class="message-card {message.role}"
-          class:assistant={message.role === 'assistant'}
-          class:user={message.role === 'user'}
-          class:system={message.role === 'system'}
-        >
+        <article class={['message-card', message.role]}>
           <header>
             <div class="message-heading">
               <span class="message-prompt">{message.role === 'user' ? 'you>' : 'pi>'}</span>
@@ -345,10 +340,14 @@
     <div class="composer-session-meta">
       <div class="composer-status-row">
         <span
-          class="live-dot"
-          class:ready={statusTone === 'ready'}
-          class:error={statusTone === 'error'}
-          class:running={statusTone === 'running'}
+          class={[
+            'live-dot',
+            {
+              ready: statusTone === 'ready',
+              error: statusTone === 'error',
+              running: statusTone === 'running',
+            },
+          ]}
         ></span>
         <strong class="composer-status-title">{statusTitle}</strong>
         <div class="composer-status-spacer"></div>
@@ -383,8 +382,7 @@
       <div class="composer-suggestion-list" role="listbox" aria-label="Slash command suggestions">
         {#each slashSuggestions as suggestion, index (`${suggestion.command}-${index}`)}
           <button
-            class="composer-suggestion"
-            class:selected={index === activeSlashIndex}
+            class={['composer-suggestion', { selected: index === activeSlashIndex }]}
             type="button"
             role="option"
             aria-selected={index === activeSlashIndex}

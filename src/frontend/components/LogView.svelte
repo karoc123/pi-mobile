@@ -235,8 +235,7 @@
         Refresh
       </button>
       <button
-        class:selected={live}
-        class="secondary-button compact"
+        class={['secondary-button', 'compact', { selected: live }]}
         type="button"
         onclick={toggleLive}
       >
@@ -301,7 +300,7 @@
     </div>
 
     <div class="log-meta-row">
-      <span class:ok={streamConnected} class:warn={!streamConnected} class="status-pill">
+      <span class={['status-pill', { ok: streamConnected, warn: !streamConnected }]}>
         {streamConnected ? 'Live stream connected' : 'Live stream disconnected'}
       </span>
       <span class="status-pill">{entries.length} visible entries</span>

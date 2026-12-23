@@ -63,8 +63,7 @@
 
 <dialog
   bind:this={dialogElement}
-  class="sheet-dialog"
-  class:wide
+  class={['sheet-dialog', { wide }]}
   aria-label={ariaLabel ?? title}
   oncancel={handleCancel}
   onclose={() => {
@@ -72,7 +71,7 @@
   }}
   onclick={handleClick}
 >
-  <div class="sheet-dialog-inner" class:contained>
+  <div class={['sheet-dialog-inner', { contained }]}>
     {#if header}
       {@render header()}
     {:else if title || eyebrow}

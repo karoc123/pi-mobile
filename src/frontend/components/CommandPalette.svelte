@@ -169,8 +169,7 @@
       <div class="command-list">
         {#each SLASH_COMMANDS as suggestion (suggestion.command)}
           <button
-            class:selected={selectedCommand === suggestion.command}
-            class="command-tab"
+            class={['command-tab', { selected: selectedCommand === suggestion.command }]}
             type="button"
             onclick={() => (selectedCommand = suggestion.command)}
           >
@@ -180,7 +179,7 @@
         {/each}
       </div>
 
-      <div class="command-panel" class:model-panel={selectedCommand === '/model'}>
+      <div class={['command-panel', { 'model-panel': selectedCommand === '/model' }]}>
         {#if loading && !commandState}
           <p class="empty-state small">Loading available commands...</p>
         {:else if !commandState}
@@ -207,8 +206,7 @@
                 {:else}
                   {#each filteredModels as model (model.provider + '/' + model.modelId)}
                     <button
-                      class:selected={model.isCurrent}
-                      class="command-option"
+                      class={['command-option', { selected: model.isCurrent }]}
                       type="button"
                       disabled={busy || model.isCurrent}
                       onclick={() =>
@@ -362,8 +360,7 @@
               {:else}
                 {#each commandState.resumeSessions as sessionEntry (sessionEntry.id)}
                   <button
-                    class:selected={sessionEntry.isCurrent}
-                    class="command-option"
+                    class={['command-option', { selected: sessionEntry.isCurrent }]}
                     type="button"
                     disabled={busy || sessionEntry.isCurrent}
                     onclick={() =>
@@ -393,8 +390,7 @@
               {:else}
                 {#each commandState.treeEntries as entry (entry.entryId)}
                   <button
-                    class:selected={entry.isCurrent}
-                    class="command-option command-tree-option"
+                    class={['command-option', 'command-tree-option', { selected: entry.isCurrent }]}
                     type="button"
                     style={`padding-left: ${0.9 + entry.depth * 0.7}rem;`}
                     disabled={busy || entry.isCurrent}
